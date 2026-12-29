@@ -4,11 +4,10 @@ extends RefCounted
 
 const Child := preload("process.gd")
 const Watcher := preload("watcher.gd")
-const Protocol := preload("protocol.gd")
 const INCLUDE_DIR := "res://addons/ftlc_live/include"
-const POLL_MS := 85
-const DEBOUNCE_MS := 75
-const SLIDER_MS := 55
+const DEBOUNCE_MS := 32
+const SLIDER_MS := 32
+const LIVE_SLIDER_MS := 16
 
 enum Phase { STOPPED, WATCHING, PENDING, COMPILING, RUNNING }
 
@@ -114,11 +113,14 @@ func set_parameters(values: Dictionary) -> void:
 	if phase == Phase.RUNNING:
 		_rerun = true
 	elif phase == Phase.WATCHING or (phase == Phase.PENDING and not _needs_compile):
-		_queue(SLIDER_MS, false)
+		_queue(LIVE_SLIDER_MS if _child.reusable() else SLIDER_MS, false)
 
 
 func tick() -> void:
 	if phase == Phase.STOPPED:
+		return
+	if phase == Phase.WATCHING and _child.idle_failed():
+		_fail("Run", "Parameter process stopped unexpectedly. Rebuild to restart it.")
 		return
 	var now := Time.get_ticks_msec()
 	if _watcher.sample_ready():
@@ -128,12 +130,8 @@ func tick() -> void:
 			_validating = false
 			var finished := _pending_result
 			_pending_result = {}
-			_on_process_exit(finished)
+			_on_response(finished)
 			return
-	if not _watcher.sampling() and (now >= _next_poll or not _pending_result.is_empty()):
-		_next_poll = now + POLL_MS
-		_validating = not _pending_result.is_empty()
-		_watcher.start_sample()
 	if phase == Phase.PENDING and now >= _due:
 		_started = now
 		_recompiled = _needs_compile
@@ -143,13 +141,21 @@ func tick() -> void:
 			_run()
 	elif phase == Phase.COMPILING or phase == Phase.RUNNING:
 		if _pending_result.is_empty():
-			# Validate against a snapshot requested *after* exit. A save can
+			# Validate against a snapshot requested *after* decoding. A save can
 			# arrive between the polling interval and the last output byte.
 			_pending_result = _child.poll()
+	if not _watcher.sampling() and (now >= _next_poll or not _pending_result.is_empty()):
+		_next_poll = now + _watcher.interval_ms()
+		_validating = not _pending_result.is_empty()
+		if _validating and phase == Phase.COMPILING and _pending_result.has("code"):
+			_watcher.start_sample(source, _deps if _pending_result.code == 0 else "")
+		else:
+			_watcher.start_sample()
 
 
 func _queue(delay: int, compile_again: bool) -> void:
-	_child.cancel()
+	if compile_again or not _child.reusable():
+		_child.cancel()
 	_pending_result = {}
 	_validating = false
 	_rerun = false
@@ -169,7 +175,7 @@ func _compile() -> void:
 			_fail("Cache", "Cannot replace a previous build.")
 			return
 	_binary = _workspace.path_join("preview-%d" % (compile_count + 1))
-	var args := PackedStringArray(["--cache=off", "-O0", "-I", ProjectSettings.globalize_path(INCLUDE_DIR),
+	var args := PackedStringArray(["--cache=off", "-O0", "-DFTLC_LIVE_BINARY=1", "-I", ProjectSettings.globalize_path(INCLUDE_DIR),
 		"-MMD", "-MT", "live", "-MF", _deps, source, "-o", _binary])
 	compile_count += 1
 	if not _child.start(compiler, args, compile_timeout_ms):
@@ -185,28 +191,30 @@ func _run() -> void:
 		args.append(key)
 		args.append(String.num(_settings[key], 12))
 	run_count += 1
-	if not _child.start(_binary, args, run_timeout_ms):
+	if _child.reusable():
+		if not _child.request(args, run_timeout_ms):
+			_fail("Run", "Could not update the parameter process. Rebuild to restart it.")
+			return
+	elif not _child.start(_binary, args, run_timeout_ms, true):
 		_fail("Run", "Cannot launch the compiled preview.")
 		return
 	_set_phase(Phase.RUNNING)
 
 
-func _on_process_exit(result: Dictionary) -> void:
+func _on_response(result: Dictionary) -> void:
 	if phase == Phase.RUNNING and _rerun:
-		_queue(SLIDER_MS, false)
+		_queue(0 if _child.reusable() else SLIDER_MS, false)
 		return
 	var stage := "Compile" if phase == Phase.COMPILING else "Run"
 	if result.has("error"):
-		_fail(stage, result.error)
+		_fail(result.get("stage", stage), result.error)
 		return
 	if result.code != 0:
-		if phase == Phase.COMPILING:
-			_watcher.track_failed_includes(source)
 		var detail := ("%s\n%s" % [result.err, result.out]).strip_edges()
 		_fail(stage, "Exit %d\n%s" % [result.code, detail])
 		return
 	if phase == Phase.COMPILING:
-		var problem := _watcher.track(source, _deps)
+		var problem := _watcher.problem()
 		if not problem.is_empty():
 			_fail("Watch", problem)
 			return
@@ -214,10 +222,7 @@ func _on_process_exit(result: Dictionary) -> void:
 		_compiled = true
 		_run()
 		return
-	var frame := Protocol.parse(result.out)
-	if frame.has("error"):
-		_fail("Preview", frame.error)
-		return
+	var frame: Dictionary = result.frame
 	frame["diagnostics"] = ("%s\n%s" % [_warnings, result.err]).strip_edges()
 	for key in _settings.keys():
 		if not frame.controls.has(key):

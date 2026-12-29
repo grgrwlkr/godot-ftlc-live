@@ -11,3 +11,11 @@ Each editor session starts stopped. A user explicitly starts the chosen file bec
 ## 2026-12-29 · Distribution
 
 The owner chose a standalone public repository, godot-ftlc-live, and the MIT license for the plugin and examples. The compiler and Godot are separate prerequisites. This replaces the initial local-only setup.
+
+## 2026-12-29 · Packed geometry for large previews
+
+Version 0.2 replaces per-shape text as the editor SDK default. The 100,000-box trial identified decimal parsing, grouping, transform construction and automatic framing as the largest CPU costs on the editor thread. The FTLC program now prepares validated row-major transforms, material groups, scene bounds and the default camera framing. Small palettes share a material per color. More than 16 distinct colors in a mesh and glow group switch to per-instance RGBA to bound the number of draw calls. This threshold is a heuristic. A separate reader and validation tasks check the result before the GDScript adapter uploads whole buffers. The UI, file watching, camera interaction and temporary scene layer stay in Godot. Plain output and version 1 keep their previous limits.
+
+## 2026-12-29 · Opt-in process reuse
+
+The editor can request additional complete frames from a program using `ftlc::serve`. This avoids paying for a new process for every slider event. It replaces the always-relaunch rule only for callbacks that explicitly opt in. Ordinary `Frame` programs still require a successful exit. Reused programs commit one complete validated response per sequence number, retain global state across requests and are stopped on a rebuild, source switch, Stop or plugin shutdown. Both modes keep explicit Start, timeouts and the last valid preview.

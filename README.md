@@ -4,6 +4,8 @@
 
 Save a C++ file and see its output in the **FTLC Live** tab in Godot 4.8. Inspect geometry with an orbit camera, change parameters without recompiling, or use ordinary stdout for a text-only program. A failed build leaves the last working model on screen.
 
+**Version 0.2** supports up to 100,000 instances. The C++ header prepares transforms, material batches and camera framing. Godot validates the result in the background and uploads one buffer per batch. Existing `ftlc::Frame` programs get the new format automatically when built in the editor.
+
 | Original C++ | After changing two constants and saving |
 |:---:|:---:|
 | ![A 4.6 m red lighthouse in the Godot editor](docs/images/beacon.png) | ![The same editor showing the new 6.2 m blue lighthouse](docs/images/changed.png) |
@@ -15,6 +17,8 @@ Save a C++ file and see its output in the **FTLC Live** tab in Godot 4.8. Inspec
 3. Check that `beacon.cpp` is selected. Press **Start**. If needed, use the tools button to select the FTLC executable. The plugin checks `FTLC`, `~/.local/bin/ftlc`, Homebrew, `/usr/local/bin` and the editor's `PATH`.
 4. Open [beacon.cpp](addons/ftlc_live/examples/beacon.cpp) in your code editor. Change `tower_height` from `4.6` to `6.2` and `stripe` from `0xe64b38` to `0x287bd8`. Save. The same running Godot editor should show a taller blue lighthouse. Change the **Tide** or **Pines** slider to rerun the executable without a build.
 5. Try an invalid expression. Inspect the [compiler diagnostic](docs/images/error.png), fix it and save. **Stop** cancels the running child and stops monitoring the file.
+
+For a larger scene, use the folder button to open [city.cpp](addons/ftlc_live/examples/city.cpp) and press **Start**. Try **Objects** at 1,000, 10,000 and 100,000. Move **Colors** from 8 to 1,024. With a single box mesh and fixed glow, the editor draws the whole city with one `MultiMesh`. Each building is an instance in that buffer. Use **F** to refit after orbiting. [See the city and its controls](docs/images/city.png).
 
 **Run only trusted code.** Start authorizes native execution of the selected program, including subsequent edits and header changes. The program runs with your account's access to files and the network. A separate process and timeouts are not a security sandbox. Opening the project alone does not compile or launch C++.
 
@@ -40,11 +44,13 @@ int main(int argc, char **argv) {
 
 - Drag to orbit, right-drag or middle-drag to pan, and scroll or pinch to zoom. Press **F** or click the frame button to recenter. With the preview focused, the arrow keys and **+** / **−** also work.
 - **In scene** mirrors the preview into the current `Node3D` scene in local coordinates. It is a temporary, ownerless layer. Stopping, changing scenes or disabling the plugin removes it. The model is excluded from saved scenes.
-- The circular arrow in the toolbar forces a build. The one next to **Parameters** restores the defaults in your program. The time shown covers compilation when needed, execution and output processing. File detection and screen presentation are outside that number.
+- The circular arrow in the toolbar forces a build. The one next to **Parameters** restores the defaults in your program. The time shown covers compilation when needed, execution, validation and applying the model. Hover for a breakdown. File detection, debounce and screen presentation are outside that number.
 
 ## Scope
 
-FTLC builds a single translation unit and its headers as a standalone program. The plugin watches dependencies reported by `-MMD`. On failed builds it also follows relative quoted includes. Each run starts a fresh process. The editor validates its output and replaces the preview only after a successful exit. The [macOS target in FTLC 0.5.4](https://github.com/rysana-os/ftlc/blob/0.5.4/docs/targets/a64-macos.md) cannot emit the dynamic libraries used by [GDExtension](https://docs.godotengine.org/en/4.8/tutorials/scripting/cpp/gdextension_cpp_example.html). Arbitrary engine classes, existing GDExtension binaries and the state of a running game are outside this workflow.
+FTLC builds a single translation unit and its headers as a standalone program. The plugin watches dependencies reported by `-MMD`. On failed builds it also follows relative quoted includes. Ordinary programs run in a fresh process and must exit successfully. The [optional `ftlc::serve` callback](docs/api.md#reusing-a-process) keeps the process alive for slider changes. Each response must pass validation. A source edit stops the old process and starts a new build.
+
+The [macOS target in FTLC 0.5.4](https://github.com/rysana-os/ftlc/blob/0.5.4/docs/targets/a64-macos.md) cannot emit the dynamic libraries used by [GDExtension](https://docs.godotengine.org/en/4.8/tutorials/scripting/cpp/gdextension_cpp_example.html). Arbitrary engine classes, existing GDExtension binaries and the state of a running game are outside this workflow.
 
 See [the API and limits](docs/api.md), [verification instructions](docs/testing.md) and [design decisions](DECISIONS.md).
 

@@ -59,8 +59,8 @@ func _light(degrees: Vector3, color: Color, energy: float, shadows: bool) -> voi
 	viewport.add_child(light)
 
 
-func present(shapes: Array, reset: bool) -> void:
-	var next := Geometry.build(shapes)
+func present(frame: Dictionary, reset: bool) -> void:
+	var next := Geometry.build_frame(frame)
 	var initial := not is_instance_valid(_subject)
 	_clear_subject()
 	_subject = next
@@ -114,6 +114,11 @@ func reset_view() -> void:
 	_zoom = 1.0
 	_auto_frame = true
 	_fit_span = Vector2.ONE * maxf(1.0, _bounds.size.length())
+	if is_instance_valid(_subject) and _subject.has_meta("fit_span") and _subject.get_child_count() > 0:
+		_fit_span = _subject.get_meta("fit_span")
+		_center = _subject.get_meta("fit_center")
+		_position_camera()
+		return
 	_position_camera()
 	if is_instance_valid(_subject) and _subject.get_child_count() > 0:
 		var rect := _projected_bounds()

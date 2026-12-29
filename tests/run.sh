@@ -11,12 +11,14 @@ scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
 export TMPDIR="$scratch/tmp/" HOME="$scratch/home" XDG_CACHE_HOME="$scratch/cache"
 export FTLC="$compiler" FTLC_TEST_SANDBOX="$scratch/project with spaces"
+export FTLC_FIXTURES="$scratch/fixtures"
 mkdir -p "$TMPDIR" "$HOME" "$XDG_CACHE_HOME" "$FTLC_TEST_SANDBOX/addons/test_driver"
 cd "$FTLC_TEST_SANDBOX"
 cp "$root/project.godot" "$root/demo.tscn" "$root/demo.gd" .
 cp -R "$root/addons/ftlc_live" addons/
-cp "$root/tests/unit.gd" .
-cp "$root/tests/editor_probe.gd" addons/test_driver/probe.gd
+driver=editor_probe
+if [[ "${1:-}" == "--benchmark" ]]; then driver=benchmark; fi
+cp "$root/tests/$driver.gd" addons/test_driver/probe.gd
 cat > addons/test_driver/plugin.cfg <<'CONFIG'
 [plugin]
 name="Live Test Driver"
@@ -40,14 +42,19 @@ run_checked() {
     fi
     grep -E '^PASS|^CHECK|^VISUAL' "$log"
 }
-if [[ "${1:-}" == "--visual" ]]; then
+if [[ "${1:-}" == "--visual" || "${1:-}" == "--benchmark" ]]; then
     : "${FTLC_CAPTURE_DIR:?Set an absolute path for the screenshots}"
     [[ "$FTLC_CAPTURE_DIR" == /* ]]
     mkdir -p "$FTLC_CAPTURE_DIR"
     export FTLC_VISUAL=1
-    run_checked visual "PASS visual" --editor --single-window --resolution "${FTLC_WINDOW:-2160x1250}" --position 14000,14000 --audio-driver Dummy --quit-after 9000
+    export FTLC_BENCH_REPS="${FTLC_BENCH_REPS:-9}"
+    mode="${1#--}"
+    run_checked "$mode" "PASS $mode" --editor --single-window --resolution "${FTLC_WINDOW:-2160x1250}" --position 14000,14000 --audio-driver Dummy --quit-after 195000
 else
     export FTLC_VISUAL=0
+    bash "$root/tests/fixtures.sh"
+    cp "$root/tests/unit.gd" "$root/tests/packed.gd" .
     run_checked unit "PASS unit" --headless --script res://unit.gd
+    run_checked packed "PASS packed" --headless --script res://packed.gd
     run_checked editor "PASS editor" --headless --editor --quit-after 14000
 fi

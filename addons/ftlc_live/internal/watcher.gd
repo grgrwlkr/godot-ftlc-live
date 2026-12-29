@@ -8,20 +8,29 @@ const MAX_HASH_BYTES := 16 * 1024 * 1024
 var _known: Dictionary = {}
 var _scan_id := -1
 var _sample: Dictionary = {}
+var _small := false
 
 
 func reset(source: String) -> void:
 	_finish_sample()
 	_known.clear()
+	_small = false
 	if not source.is_empty():
 		_known[source] = _fingerprint(source)
 
 
+func interval_ms() -> int:
+	# Keep the old I/O budget for large collections of dependencies.
+	return 40 if _small else 85
+
+
 # The worker owns the new snapshot until the task joins. It never reads the
 # scene tree. No per-frame I/O is needed while the editor waits for a save.
-func start_sample() -> void:
+func start_sample(source := "", dependencies := "") -> void:
 	_sample = {}
-	_scan_id = WorkerThreadPool.add_task(_sample_paths.bind(_known.keys(), _sample), false, "FTLC Live source check")
+	var root := ProjectSettings.globalize_path("res://") if not dependencies.is_empty() else ""
+	_scan_id = WorkerThreadPool.add_task(_sample_paths.bind(_known, _sample, source, dependencies, root),
+			false, "FTLC Live source check")
 
 
 func sampling() -> bool:
@@ -34,9 +43,13 @@ func sample_ready() -> bool:
 
 func collect() -> bool:
 	_finish_sample()
-	var changed := _known != _sample
-	_known = _sample
-	return changed
+	_known = _sample.snapshot
+	_small = _sample.get("small", _small)
+	return _sample.changed
+
+
+func problem() -> String:
+	return _sample.get("error", "")
 
 
 func _finish_sample() -> void:
@@ -45,14 +58,26 @@ func _finish_sample() -> void:
 		_scan_id = -1
 
 
-static func _sample_paths(paths: Array, sample: Dictionary) -> void:
-	for path in paths:
-		sample[path] = _fingerprint(path)
+static func _sample_paths(known: Dictionary, sample: Dictionary, source: String, dependencies: String, root: String) -> void:
+	var snapshot := {}
+	for path in known:
+		snapshot[path] = _fingerprint(path)
+	sample["snapshot"] = snapshot
+	sample["changed"] = known != snapshot
+	if sample.changed or source.is_empty():
+		return
+	# Refresh the dependency list only if the compile still matches the
+	# watched version. A new header belongs to the next watch set.
+	sample["small"] = false
+	if dependencies.is_empty():
+		_track_failed_includes(source, snapshot)
+	else:
+		sample["error"] = _track(source, dependencies, root, sample)
 
 
 # A failed compile can produce no .d file. Track local quoted includes until
 # a successful build supplies the authoritative, preprocessed dependency list.
-func track_failed_includes(source: String) -> void:
+static func _track_failed_includes(source: String, snapshot: Dictionary) -> void:
 	var includes := RegEx.create_from_string('(?m)^\\s*#\\s*include\\s*"([^"\\n]+)"')
 	var queue := [source]
 	var seen := {}
@@ -73,21 +98,21 @@ func track_failed_includes(source: String) -> void:
 		var contents := file.get_as_text()
 		file.close()
 		for match_ in includes.search_all(contents):
-			if _known.size() >= MAX_FILES or queue.size() >= MAX_FILES:
+			if snapshot.size() >= MAX_FILES or queue.size() >= MAX_FILES:
 				return
 			var name := match_.get_string(1)
 			if name.is_absolute_path():
 				continue
 			var dep := path.get_base_dir().path_join(name).simplify_path()
-			if not _known.has(dep):
-				_known[dep] = _fingerprint(dep)
+			if not snapshot.has(dep):
+				snapshot[dep] = _fingerprint(dep)
 			if not seen.has(dep):
 				queue.append(dep)
 
 
 # -MT live removes the output path from make syntax. FTLC escapes blanks
 # and continuations in paths, including when an editor project contains spaces.
-func track(source: String, dep_path: String) -> String:
+static func _track(source: String, dep_path: String, root: String, sample: Dictionary) -> String:
 	var paths := {source: true}
 	if not FileAccess.file_exists(dep_path):
 		return "FTLC did not write the dependency list."
@@ -96,7 +121,7 @@ func track(source: String, dep_path: String) -> String:
 	if colon < 0:
 		return "Invalid FTLC dependency list."
 	for path in parse_make_paths(dep.substr(colon + 1)):
-		var absolute := path if path.is_absolute_path() else ProjectSettings.globalize_path("res://").path_join(path)
+		var absolute := path if path.is_absolute_path() else root.path_join(path)
 		paths[absolute.simplify_path()] = true
 	if paths.size() > MAX_FILES:
 		return "This preview exceeds the %d file watch limit." % MAX_FILES
@@ -109,8 +134,11 @@ func track(source: String, dep_path: String) -> String:
 			file.close()
 		if bytes > MAX_HASH_BYTES:
 			return "Watched sources exceed 16 MiB."
-		snapshot[path] = _fingerprint(path)
-	_known = snapshot
+		# A post-build validation sample already covered known paths. Keep
+		# those hashes so a racing save cannot become the "unchanged" baseline.
+		snapshot[path] = sample.snapshot[path] if sample.snapshot.has(path) else _fingerprint(path)
+	sample.snapshot = snapshot
+	sample.small = bytes <= 256 * 1024 and paths.size() <= 8
 	return ""
 
 

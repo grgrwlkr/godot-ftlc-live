@@ -117,7 +117,7 @@ func _run() -> void:
 		view._compiler_dialog.hide()
 	var original := FileAccess.get_file_as_string(SOURCE)
 	view.start_button.pressed.emit()
-	if not _check(await _until(func(): return good + bad > 0) and good == 1 and last_frame.shapes.size() > 150, "start and render demo"):
+	if not _check(await _until(func(): return good + bad > 0) and good == 1 and last_frame.count > 150, "start and render demo"):
 		return
 	if not _check(view.controls.size() == 3 and view.preview.visible and "4.60 m" in view.output.text, "controls and stdout"):
 		return
@@ -147,15 +147,20 @@ func _run() -> void:
 		_finish("visual" if visual else "editor")
 		return
 	var builds: int = view.session.compile_count
+	var beacon_pid: int = view.session._child._pipes.pid
 	view.controls["Pines"].value = 5
 	if not _check(await _until(func(): return good == 3) and view.session.compile_count == builds and "5 pines" in view.output.text, "adjust parameter without compilation"):
 		return
 	view._reset_controls()
 	if not _check(await _until(func(): return good == 4) and "11 pines" in view.output.text, "restore parameter defaults"):
 		return
+	if not _check(view.session._child._pipes.get("pid") == beacon_pid and view.session._child.reusable(), "beacon reuses one child for slider and reset"):
+		return
 	var last_id: int = view.preview._subject.get_instance_id()
 	_write(SOURCE, changed.replace("6.2;", "missing_height;"))
 	if not _check(await _until(func(): return bad > 0) and "missing_height" in view.output.text and view.preview._subject.get_instance_id() == last_id, "diagnostic with previous scene intact"):
+		return
+	if not _check(_gone(beacon_pid), "source edit terminates the old parameter process"):
 		return
 	if visual:
 		await _capture("error")
@@ -170,6 +175,10 @@ func _run() -> void:
 	if not _check(packed.pack(root) == OK and packed.get_state().get_node_count() == 1, "packed scene excludes overlay"):
 		return
 	if visual:
+		if not await _compare_beacon(original):
+			return
+		if not await _visual_city():
+			return
 		_finish("visual")
 		return
 	var overlay_id: int = view.preview._overlay.get_instance_id()
@@ -213,9 +222,9 @@ func _run() -> void:
 		return
 	view.session.run_timeout_ms = 10000
 	_write(source, "int main(){volatile int wait = 2; while(wait){} return 0;}")
-	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING), "start stale preview"):
+	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING and view.session._child.child_pid() > 0), "start stale preview"):
 		return
-	var child_pid: int = view.session._child._pipes.pid
+	var child_pid: int = view.session._child.child_pid()
 	_write(source, "#include <stdio.h>\nint main(){puts(\"latest\");}\n")
 	var replaced := await _until(func(): return good >= 9 or bad > 5)
 	print("CHECK replacement state ", good, " ", bad, " ", last_frame.text.left(40))
@@ -243,16 +252,181 @@ func _run() -> void:
 	_write("res://new.hpp", "#define TEXT \"fixed via header\"\n")
 	if not _check(await _until(func(): return good == 11) and last_frame.text == "fixed via header", "first compile recovers from header-only edit"):
 		return
+	if not await _large_scene(source):
+		return
+	if not await _parameter_failure(source):
+		return
 	_write(source, "int main(){volatile int wait = 3; while(wait){} return 0;}")
-	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING), "shutdown during execution"):
+	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING and view.session._child.child_pid() > 0), "shutdown during execution"):
 		return
 	var work: String = view.session._workspace
-	var running: int = view.session._child._pipes.pid
+	var running: int = view.session._child.child_pid()
 	EditorInterface.set_plugin_enabled("ftlc_live", false)
 	await get_tree().process_frame
 	if not _check(_gone(running) and not DirAccess.dir_exists_absolute(work) and not is_instance_valid(live), "plugin disable has no process or cache left"):
 		return
 	_finish("editor")
+
+
+func _compare_beacon(code: String) -> bool:
+	var center: Vector3 = view.preview._center
+	var span: Vector2 = view.preview._fit_span
+	var batches := _transforms()
+	_write(SOURCE, "#define FTLC_LIVE_TEXT\n" + code)
+	if not _check(await _until(func(): return good >= 6 or bad > 1) and good == 6 and not last_frame.has("batches"),
+			"reference beacon uses text mode"):
+		return false
+	var legacy := _transforms()
+	if not _check(center.distance_to(view.preview._center) < 0.0001 and span.distance_to(view.preview._fit_span) < 0.0001,
+			"packed framing agrees with Godot's per-instance projection"):
+		return false
+	var count := 0
+	for key in batches:
+		if not _check_group(legacy.get(key, []), batches[key]):
+			return _check(false, "transform mismatch for " + str(key))
+		count += batches[key].size()
+	await _capture("beacon-text")
+	return _check(count == last_frame.count and batches.size() == legacy.size(), "matched every lighthouse transform and material")
+
+
+func _visual_city() -> bool:
+	view.select_source("res://addons/ftlc_live/examples/city.cpp")
+	view.start_button.pressed.emit()
+	if not _check(await _until(func(): return good >= 7 or bad > 1) and good == 7 and last_frame.count == 10000,
+			"open the city from the example directory"):
+		return false
+	await _capture("city")
+	view.controls["Objects"].value = 100000
+	if not _check(await _until(func(): return good >= 8 or bad > 1) and good == 8 and last_frame.count == 100000,
+			"city object count slider reaches 100000"):
+		return false
+	await _capture("city-large")
+	view.controls["Colors"].value = 1024
+	if not _check(await _until(func(): return good >= 9 or bad > 1) and good == 9 and
+			view.preview._subject.get_child_count() == 1, "one multimesh at 1024 colors"):
+		return false
+	await _capture("city-palette")
+	return true
+
+
+func _transforms() -> Dictionary:
+	var result := {}
+	for node in view.preview._subject.get_children():
+		var data: MultiMesh = node.multimesh
+		var mat: StandardMaterial3D = node.material_override
+		var key := [data.mesh.get_class(), mat.albedo_color, mat.emission_enabled, mat.emission_energy_multiplier]
+		if data.mesh is CylinderMesh:
+			key.append(snappedf(data.mesh.bottom_radius, 0.00001))
+			key.append(snappedf(data.mesh.top_radius, 0.00001))
+		if not result.has(key):
+			result[key] = []
+		for i in data.instance_count:
+			result[key].append(data.get_instance_transform(i))
+	return result
+
+
+func _check_group(a: Array, b: Array) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if not a[i].is_equal_approx(b[i]):
+			return false
+	return true
+
+
+func _parameter_failure(source: String) -> bool:
+	var example := """
+#include <ftlc_live.hpp>
+void draw(ftlc::Frame &frame) {
+    if (frame.slider("Busy", 0, 0, 1, 1) > 0) {
+        volatile int running = 1;
+        while (running) {}
+    }
+    frame.sphere({0,0,0}, 1, 0xff7722);
+}
+int main(int argc, char **argv) { return ftlc::serve(argc, argv, draw); }
+"""
+	_write(source, example)
+	if not _check(await _until(func(): return good >= 19 or bad > 10) and good == 19, "start reusable timeout fixture"):
+		return false
+	var child: int = view.session._child.child_pid()
+	var previous: int = view.preview._subject.get_instance_id()
+	view.session.run_timeout_ms = 500
+	view.controls["Busy"].value = 1
+	if not _check(await _until(func(): return bad >= 11) and "timed out" in last_error and _gone(child) and
+			view.preview._subject.get_instance_id() == previous, "stalled callback is killed and the model is retained"):
+		return false
+	view.session.run_timeout_ms = 5000
+	_write(source, '#include <ftlc_live.hpp>\nint main(){ftlc::Frame f; if(f.finish()) return 1; return 23;}')
+	if not _check(await _until(func(): return bad >= 12 or good > 19) and good == 19 and "Exit 23" in last_error and
+			view.preview._subject.get_instance_id() == previous, "complete one-shot result requires successful exit"):
+		return false
+	return true
+
+
+func _large_scene(source: String) -> bool:
+	var city := FileAccess.get_file_as_string("res://addons/ftlc_live/examples/city.cpp")
+	_write(source, city)
+	if not _check(await _until(func(): return good >= 12 or bad > 8) and good == 12 and
+			last_frame.count == 10000 and view.preview._subject.get_child_count() == 8, "city starts at 10000 boxes"):
+		return false
+	var child_pid: int = view.session._child._pipes.pid
+	var builds: int = view.session.compile_count
+	var drag := InputEventMouseMotion.new()
+	drag.button_mask = MOUSE_BUTTON_MASK_LEFT
+	drag.relative = Vector2(30, 10)
+	view.preview._gui_input(drag)
+	var yaw: float = view.preview._yaw
+	view.controls["Objects"].value = 100000
+	if not _check(await _until(func(): return good >= 13 or bad > 8) and good == 13 and last_frame.count == 100000 and
+			view.preview._yaw == yaw and not view.preview._auto_frame, "100000 shapes preserve the user's orbit"):
+		return false
+	view.preview.reset_view()
+	if not _check(view.preview._center == last_frame.center and view.preview._fit_span == last_frame.span,
+			"frame reset takes the prepared camera extents"):
+		return false
+	view.controls["Colors"].value = 1024
+	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING), "large update in flight"):
+		return false
+	view.controls["Height"].value = 1.25
+	view.controls["Height"].value = 1.5
+	if not _check(await _until(func(): return good >= 14 or bad > 8) and good == 14 and
+			"1.50x" in last_frame.text and view.preview._subject.get_child_count() == 1, "coalesced updates apply only the latest state"):
+		return false
+	var data: MultiMesh = view.preview._subject.get_child(0).multimesh
+	if not _check(data.use_colors and data.instance_count == 100000 and view.session.compile_count == builds and
+			view.session._child._pipes.get("pid") == child_pid, "100000 instances in one batch without recompile or respawn"):
+		return false
+	var last_id: int = view.preview._subject.get_instance_id()
+	_write(source, '#include <cstdio>\nint main(){std::puts("@ftlc 2"); std::putchar(0); std::fputs("FTL2", stdout); return 0;}')
+	if not _check(await _until(func(): return bad >= 9) and "Incomplete packed header" in last_error and
+			last_id == view.preview._subject.get_instance_id(), "truncated packed result retains the last large preview"):
+		return false
+	_write(source, city.replace("i < count;", "i <= 100000;"))
+	if not _check(await _until(func(): return bad >= 10) and "100000 shapes" in last_error and
+			last_id == view.preview._subject.get_instance_id(), "oversized scene is rejected without replacing the preview"):
+		return false
+	_write(source, "#define FTLC_LIVE_TEXT\n" + FileAccess.get_file_as_string("res://addons/ftlc_live/examples/hello.cpp"))
+	if not _check(await _until(func(): return good >= 15 or bad > 10) and good == 15 and
+			last_frame.shapes.size() == 2 and not view.session._child.reusable(), "legacy text still renders and exits"):
+		return false
+	_write(source, FileAccess.get_file_as_string("res://addons/ftlc_live/examples/hello.cpp"))
+	if not _check(await _until(func(): return good >= 16 or bad > 10) and good == 16 and
+			last_frame.count == 2 and last_frame.has("batches") and view.session._child._pipes.is_empty(), "normal Frame waits for one-shot exit"):
+		return false
+	_write(source, city)
+	if not _check(await _until(func(): return good >= 17 or bad > 10) and good == 17 and
+			view.session._child.reusable(), "large demo recovers in the same editor"):
+		return false
+	child_pid = view.session._child._pipes.pid
+	view.stop()
+	if not _check(_gone(child_pid), "Stop closes an idle parameter process"):
+		return false
+	_write(source, "int main(){return 0;}")
+	view.start_button.pressed.emit()
+	if not _check(await _until(func(): return good >= 18 or bad > 10) and good == 18, "restart after live mode"):
+		return false
+	return true
 
 
 func _measure_saves(contents: String, repeats: int) -> void:

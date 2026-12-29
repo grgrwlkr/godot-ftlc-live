@@ -3,6 +3,51 @@ extends RefCounted
 ## Build off-tree first. Repeated geometry shares GPU resources and draw calls.
 
 const Protocol := preload("protocol.gd")
+const TINTED_GLOW := preload("tinted_glow.gdshader")
+
+
+static func build_frame(frame: Dictionary) -> Node3D:
+	if not frame.has("batches"):
+		return build(frame.shapes)
+	var group := Node3D.new()
+	group.name = "FTLCLivePreview"
+	group.set_meta("preview_bounds", frame.bounds)
+	group.set_meta("shape_count", frame.count)
+	group.set_meta("fit_center", frame.center)
+	group.set_meta("fit_span", frame.span)
+	var meshes := {}
+	var materials := {}
+	for batch in frame.batches:
+		var key := [batch.kind, batch.pair]
+		if not meshes.has(key):
+			meshes[key] = _mesh(batch.kind, batch.pair)
+		var paint := [batch.rgb, batch.glow, batch.tinted]
+		if not materials.has(paint):
+			materials[paint] = _batch_material(batch.rgb, batch.glow, batch.tinted)
+		var data := MultiMesh.new()
+		data.transform_format = MultiMesh.TRANSFORM_3D
+		data.use_colors = batch.tinted
+		data.mesh = meshes[key]
+		data.instance_count = batch.count
+		data.buffer = batch.values
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = data
+		instance.material_override = materials[paint]
+		group.add_child(instance)
+	return group
+
+
+static func _batch_material(rgb: int, glow: float, tinted: bool) -> Material:
+	if tinted and glow > 0:
+		# StandardMaterial3D cannot tint emission with an instance color.
+		var shader := ShaderMaterial.new()
+		shader.shader = TINTED_GLOW
+		shader.set_shader_parameter("glow", glow)
+		return shader
+	var material := _material(rgb, glow)
+	material.vertex_color_use_as_albedo = tinted
+	material.vertex_color_is_srgb = tinted
+	return material
 
 
 static func build(shapes: Array) -> Node3D:

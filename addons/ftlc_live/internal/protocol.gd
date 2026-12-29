@@ -9,7 +9,7 @@ const FIELD_COUNT := {"box": 9, "sphere": 6, "cylinder": 10, "triangle": 11}
 const COLOR_INDEX := {"box": 6, "sphere": 4, "cylinder": 8, "triangle": 9}
 
 
-static func parse(text: String) -> Dictionary:
+static func parse(text: String, packed := false) -> Dictionary:
 	var shapes: Array = []
 	var controls: Dictionary = {}
 	var messages := PackedStringArray()
@@ -26,11 +26,13 @@ static func parse(text: String) -> Dictionary:
 		if parts.is_empty():
 			return _error(line_number, "Missing command")
 		var kind := parts[0]
-		if kind == "ftlc" and state == 0 and line == "@ftlc 1":
+		if kind == "ftlc" and state == 0 and line == ("@ftlc 2" if packed else "@ftlc 1"):
 			state = 1
 			continue
 		if state != 1:
-			return _error(line_number, "Expected a single @ftlc 1 frame")
+			return _error(line_number, "Expected a single supported FTLC frame")
+		if packed and kind != "slider":
+			return _error(line_number, "Only sliders and messages may precede a packed frame")
 		if kind == "end":
 			if parts.size() != 2 or parts[1] != str(shapes.size()):
 				return _error(line_number, "Shape count mismatch")
@@ -56,9 +58,12 @@ static func parse(text: String) -> Dictionary:
 		if values.is_empty() or not _valid_dimensions(kind, values):
 			return _error(line_number, "Invalid coordinates, dimensions, color or glow")
 		shapes.append([kind, values])
-	if state == 1:
+	if packed and state != 1:
+		return {"error": "Missing @ftlc 2 header."}
+	if not packed and state == 1:
 		return {"error": "Incomplete frame. Return frame.finish() from main()."}
-	return {"shapes": shapes, "controls": controls, "text": "\n".join(messages).strip_edges(), "geometry": state == 2}
+	return {"shapes": shapes, "count": shapes.size(), "controls": controls,
+		"text": "\n".join(messages).strip_edges(), "geometry": packed or state == 2}
 
 
 static func _numbers(parts: PackedStringArray, offset: int, color_index := -1) -> PackedFloat64Array:

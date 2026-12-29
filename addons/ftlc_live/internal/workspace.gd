@@ -309,9 +309,10 @@ func _set_status(message: String, color_name := "") -> void:
 
 
 func _on_success(frame: Dictionary, elapsed_ms: int, built: bool) -> void:
+	var started := Time.get_ticks_usec()
 	var is_scene: bool = frame.geometry
 	if is_scene:
-		preview.present(frame.shapes, _last_file != source)
+		preview.present(frame, _last_file != source)
 	else:
 		preview.clear()
 		mirror.button_pressed = false
@@ -330,13 +331,16 @@ func _on_success(frame: Dictionary, elapsed_ms: int, built: bool) -> void:
 	output.tooltip_text = ""
 	output.scroll_vertical = 0
 	_has_error = false
-	_timing.text = ("" if built else "↻ ") + str(elapsed_ms) + _t(" ms", " мс")
-	_timing.tooltip_text = _t("Compile and run", "Компиляция и запуск") if built else _t("Run without recompiling", "Запуск без компиляции")
 	var message := _t("Live", "Готово")
 	if is_scene:
-		message += "  ·  " + (_t("%d shapes", "Объектов — %d") % frame.shapes.size())
+		message += "  ·  " + (_t("%d shapes", "Объектов — %d") % frame.count)
 	_set_status(message, "success_color")
 	_layout()
+	var apply_ms := (Time.get_ticks_usec() - started) / 1000.0
+	_timing.text = ("" if built else "↻ ") + str(elapsed_ms + roundi(apply_ms)) + _t(" ms", " мс")
+	var run_label := _t("Build, run and validate", "Сборка, запуск и проверка") if built else _t("Run and validate", "Запуск и проверка")
+	_timing.tooltip_text = "%s  %d%s\n%s  %.1f%s" % [run_label, elapsed_ms, _t(" ms", " мс"),
+			_t("Apply in editor", "Обновление в редакторе"), apply_ms, _t(" ms", " мс")]
 
 
 func _on_error(stage: String, detail: String) -> void:

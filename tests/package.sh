@@ -19,7 +19,11 @@ for variant in addon demo; do
         cd "$stage/$variant"
         test -s addons/ftlc_live/plugin.cfg
         test -s addons/ftlc_live/include/ftlc_live.hpp
+        test -s addons/ftlc_live/include/ftlc_live_binary.hpp
+        test -s addons/ftlc_live/internal/packed_frame.gd
+        test -s addons/ftlc_live/internal/tinted_glow.gdshader
         test -s addons/ftlc_live/examples/beacon.cpp
+        test -s addons/ftlc_live/examples/city.cpp
         find . -type f -print | sed 's|^\./||' | LC_ALL=C sort | zip -q -X "$stage/$name.zip" -@
         unzip -tq "$stage/$name.zip"
         if unzip -Z1 "$stage/$name.zip" | grep -E '(^/|(^|/)\.\.?/|(^|/)\.godot/|^__MACOSX|\.DS_Store|\.(dylib|exe|o|so)$)'; then

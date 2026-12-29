@@ -116,8 +116,7 @@ void island(Frame &f, double tide, int trees) {
 }
 } // namespace
 
-int main(int argc, char **argv) {
-    Frame frame(argc, argv);
+void draw_beacon(Frame &frame) {
     const auto height = tower_height * frame.slider("Tower_scale", 1.0, 0.45, 1.55, 0.05);
     const auto tide = frame.slider("Tide", 0.0, -0.30, 0.18, 0.02);
     const auto trees = static_cast<int>(frame.slider("Pines", 11, 0, 18, 1));
@@ -125,5 +124,8 @@ int main(int argc, char **argv) {
     lighthouse(frame, height);
     cottage(frame);
     std::printf("Beacon  /  %.2f m  /  %d pines\n", height, trees);
-    return frame.finish();
+}
+
+int main(int argc, char **argv) {
+    return ftlc::serve(argc, argv, draw_beacon);
 }
