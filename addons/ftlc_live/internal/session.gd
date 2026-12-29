@@ -4,6 +4,7 @@ extends RefCounted
 
 const Child := preload("process.gd")
 const Watcher := preload("watcher.gd")
+const ProgramCache := preload("program_cache.gd")
 const INCLUDE_DIR := "res://addons/ftlc_live/include"
 const DEBOUNCE_MS := 32
 const SLIDER_MS := 32
@@ -20,21 +21,29 @@ var source := ""
 var compiler := ""
 var compile_count := 0
 var run_count := 0
+var reuse_count := 0
+var reused_program := false
+var run_timing := {}
+var build_timing := {}
 var compile_timeout_ms := 15000
 var run_timeout_ms := 5000
 
 var _child := Child.new()
+var _programs := ProgramCache.new()
 var _watcher := Watcher.new()
 var _workspace := ""
 var _binary := ""
+var _staging := ""
 var _deps := ""
 var _next_poll := 0
 var _due := 0
+var _stable_after := 0
 var _started := 0
 var _needs_compile := true
 var _compiled := false
 var _recompiled := false
 var _settings := {}
+var _source_args := PackedStringArray()
 var _warnings := ""
 var _rerun := false
 var _pending_result: Dictionary = {}
@@ -77,7 +86,7 @@ func start(file: String, tool: String) -> void:
 		failed.emit("Cache", "Cannot create a unique working directory.")
 		return
 	_workspace = dir
-	_binary = dir.path_join("preview-0")
+	_staging = dir.path_join("preview")
 	_deps = dir.path_join("preview.d")
 	_settings.clear()
 	_watcher.reset(source)
@@ -87,17 +96,21 @@ func start(file: String, tool: String) -> void:
 
 func stop() -> void:
 	_child.cancel()
+	_programs.clear()
 	_watcher.reset("")
 	_pending_result = {}
 	_validating = false
 	_compiled = false
 	_rerun = false
 	if not _workspace.is_empty():
-		for path in [_binary, _deps]:
+		for path in [_staging, _deps]:
 			if FileAccess.file_exists(path):
 				DirAccess.remove_absolute(path)
 		DirAccess.remove_absolute(_workspace)
 		_workspace = ""
+	_binary = ""
+	_source_args.clear()
+	reused_program = false
 	_set_phase(Phase.STOPPED)
 
 
@@ -140,7 +153,7 @@ func tick() -> void:
 		else:
 			_run()
 	elif phase == Phase.COMPILING or phase == Phase.RUNNING:
-		if _pending_result.is_empty():
+		if _pending_result.is_empty() and now >= _stable_after:
 			# Validate against a snapshot requested *after* decoding. A save can
 			# arrive between the polling interval and the last output byte.
 			_pending_result = _child.poll()
@@ -159,7 +172,10 @@ func _queue(delay: int, compile_again: bool) -> void:
 	_pending_result = {}
 	_validating = false
 	_rerun = false
-	_due = Time.get_ticks_msec() + delay
+	# Overlap compilation with the quiet period, but never run or report a
+	# build until the quiet period and a fresh source check both complete.
+	_stable_after = Time.get_ticks_msec() + delay
+	_due = 0 if compile_again else _stable_after
 	_needs_compile = compile_again
 	if compile_again:
 		_compiled = false
@@ -170,15 +186,15 @@ func _compile() -> void:
 	if not FileAccess.file_exists(source):
 		_fail("Source", "File missing. Restore it to resume.")
 		return
-	for path in [_binary, _deps]:
+	for path in [_staging, _deps]:
 		if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
 			_fail("Cache", "Cannot replace a previous build.")
 			return
-	_binary = _workspace.path_join("preview-%d" % (compile_count + 1))
-	var args := PackedStringArray(["--cache=off", "-O0", "-DFTLC_LIVE_BINARY=1", "-I", ProjectSettings.globalize_path(INCLUDE_DIR),
-		"-MMD", "-MT", "live", "-MF", _deps, source, "-o", _binary])
+	var args := PackedStringArray(["--cache=off", "--color=never", "-O0", "-DFTLC_LIVE_BINARY=1", "-DFTLC_LIVE_VALUES=1",
+		"-I", ProjectSettings.globalize_path(INCLUDE_DIR),
+		"-MMD", "-MT", "live", "-MF", _deps, source, "-o", _staging])
 	compile_count += 1
-	if not _child.start(compiler, args, compile_timeout_ms):
+	if not _child.start(compiler, args, compile_timeout_ms, false, _programs.accept.bind(_staging, compile_count)):
 		_fail("Compile", "Cannot launch FTLC. Check the compiler path and permissions.")
 		return
 	_set_phase(Phase.COMPILING)
@@ -190,6 +206,7 @@ func _run() -> void:
 	for key in _settings:
 		args.append(key)
 		args.append(String.num(_settings[key], 12))
+	args.append_array(_source_args)
 	run_count += 1
 	if _child.reusable():
 		if not _child.request(args, run_timeout_ms):
@@ -210,7 +227,10 @@ func _on_response(result: Dictionary) -> void:
 		_fail(result.get("stage", stage), result.error)
 		return
 	if result.code != 0:
-		var detail := ("%s\n%s" % [result.err, result.out]).strip_edges()
+		var diagnostic: String = result.err
+		if phase == Phase.COMPILING:
+			diagnostic = ProgramCache.read_values(diagnostic, false).warnings
+		var detail := ("%s\n%s" % [diagnostic, result.out]).strip_edges()
 		_fail(stage, "Exit %d\n%s" % [result.code, detail])
 		return
 	if phase == Phase.COMPILING:
@@ -218,11 +238,22 @@ func _on_response(result: Dictionary) -> void:
 		if not problem.is_empty():
 			_fail("Watch", problem)
 			return
-		_warnings = result.err.strip_edges()
+		var notes := ProgramCache.read_values(result.err)
+		if notes.has("error"):
+			_fail("Compile", notes.error)
+			return
+		_source_args = notes.args
+		_warnings = notes.warnings
+		_binary = result.program.path
+		build_timing = result.timing
+		reused_program = result.program.reused
+		if reused_program:
+			reuse_count += 1
 		_compiled = true
 		_run()
 		return
 	var frame: Dictionary = result.frame
+	run_timing = result.timing
 	frame["diagnostics"] = ("%s\n%s" % [_warnings, result.err]).strip_edges()
 	for key in _settings.keys():
 		if not frame.controls.has(key):

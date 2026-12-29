@@ -74,6 +74,15 @@ func _run() -> void:
 	report = FileAccess.open(folder.path_join("samples.jsonl"), FileAccess.WRITE)
 	original = FileAccess.get_file_as_string(CITY)
 	var repeats := clampi(OS.get_environment("FTLC_BENCH_REPS").to_int(), 1, 100)
+	if OS.get_environment("FTLC_BENCH_STARTUP") == "1":
+		if not await _startup(repeats):
+			_abort()
+			return
+		panel.stop()
+		report.close()
+		print("PASS startup updates=", measurements, " repetitions=", repeats)
+		get_tree().quit(0)
+		return
 	var variants := ["once", "live"]
 	var sizes := [1000, 10000, 100000]
 	for rep in range(-1, repeats):
@@ -102,12 +111,37 @@ func _run() -> void:
 	get_tree().quit(0)
 
 
+# Each pair produces the same model. Changing an arithmetic coefficient
+# creates a new executable. An FTLC_LIVE decimal only changes its input.
+func _startup(repeats: int) -> bool:
+	var offset := clampi(OS.get_environment("FTLC_BENCH_OFFSET").to_int(), 0, 100)
+	var modes := ["logic", "value"]
+	for rep in range(-1, repeats):
+		var scale := float(50 + offset + rep) / 100.0
+		for n in [1000, 10000, 100000]:
+			for edit in modes:
+				var code := original.replace("FTLC_LIVE(frame, BuildingCount, 10000)", str(n))
+				code = code.replace("char **argv) {", "char **argv) {\n    std::fputs(\"ENTRY\\n\", stderr); std::fflush(stderr);")
+				if edit == "logic":
+					code = code.replace("0.25, 3.0, 0.05);", "0.25, 3.0, 0.05) * %.2f;" % scale)
+				else:
+					code = code.replace("Scale, 1.0)", "Scale, %.2f)" % scale)
+				var row := {"mode": "live", "edit": edit, "objects": n, "colors": 8, "glow": 0, "repeat": rep}
+				if not await _sample(row, "save", scale, code):
+					return false
+				if "ENTRY" not in last_frame.diagnostics or (edit == "logic" and session.reused_program):
+					error = "missing entry marker or unexpected reuse for a new computation"
+					return false
+			modes.reverse()
+	return true
+
+
 func _case(mode: String, n: int, colors: int, glow: float, rep: int) -> bool:
 	var scale := 1.0 + float((rep + 10) % 5) * 0.05
-	var code := original.replace("default_count = 10000;", "default_count = %d;" % n)
-	code = code.replace("default_colors = 8;", "default_colors = %d;" % colors)
-	code = code.replace("default_scale = 1.0;", "default_scale = %.2f;" % scale)
-	code = code.replace("default_glow = 0.0;", "default_glow = %.2f;" % glow)
+	var code := original.replace("BuildingCount, 10000)", "BuildingCount, %d)" % n)
+	code = code.replace("PaletteSize, 8)", "PaletteSize, %d)" % colors)
+	code = code.replace("Scale, 1.0)", "Scale, %.2f)" % scale)
+	code = code.replace("Emission, 0.0)", "Emission, %.2f)" % glow)
 	if mode == "mixed":
 		code = code.replace("frame.box({x, h / 2, z}, {1.5, h, 1.5}, rgb, 0, glow);", """
         switch ((i / 8) % 10) {
@@ -191,6 +225,12 @@ func _sample(row: Dictionary, action: String, height: float, code: String) -> bo
 	result.phase_after_gap = gap_phase
 	result.groups = group.get_child_count()
 	result.height = height
+	result.reused = action == "save" and session.reused_program
+	if action == "save":
+		result.compiler_us = session.build_timing.total_us
+		result.spawn_us = session.run_timing.spawn_us
+		result.first_us = session.run_timing.first_us
+		result.child_us = session.run_timing.total_us
 	report.store_line(JSON.stringify(result))
 	report.flush()
 	measurements += 1

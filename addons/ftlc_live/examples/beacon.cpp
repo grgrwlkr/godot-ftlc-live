@@ -1,10 +1,7 @@
-// Change this height or the stripe color, save, then look at the FTLC Live tab.
+// Edit the two FTLC_LIVE values in draw_beacon() and save to update the model.
 #include <ftlc_live.hpp>
 #include <cmath>
 #include <initializer_list>
-
-constexpr double tower_height = 4.6;
-constexpr ftlc::Color stripe = 0xe64b38;
 
 namespace {
 using ftlc::Frame;
@@ -24,7 +21,7 @@ void pine(Frame &f, double x, double z, double h) {
     }
 }
 
-void lighthouse(Frame &f, double h) {
+void lighthouse(Frame &f, double h, ftlc::Color stripe) {
     constexpr double x = -0.64;
     constexpr double z = -0.68;
     constexpr double base = 0.77;
@@ -64,7 +61,7 @@ void lighthouse(Frame &f, double h) {
     f.sphere({x, top + 2.17, z}, 0.082, gold, 0.75);
 }
 
-void cottage(Frame &f) {
+void cottage(Frame &f, ftlc::Color stripe) {
     f.box({1.45, 1.05, 0.48}, {1.46, 1.0, 1.25}, cream);
     for (const auto side : {-1.0, 1.0}) {
         const auto z = 0.48 + side * 0.81;
@@ -117,12 +114,14 @@ void island(Frame &f, double tide, int trees) {
 } // namespace
 
 void draw_beacon(Frame &frame) {
+    const auto tower_height = FTLC_LIVE(frame, TowerHeight, 4.6);
+    const ftlc::Color stripe = FTLC_LIVE(frame, Stripe, 0xe64b38);
     const auto height = tower_height * frame.slider("Tower_scale", 1.0, 0.45, 1.55, 0.05);
     const auto tide = frame.slider("Tide", 0.0, -0.30, 0.18, 0.02);
     const auto trees = static_cast<int>(frame.slider("Pines", 11, 0, 18, 1));
     island(frame, tide, trees);
-    lighthouse(frame, height);
-    cottage(frame);
+    lighthouse(frame, height, stripe);
+    cottage(frame, stripe);
     std::printf("Beacon  /  %.2f m  /  %d pines\n", height, trees);
 }
 

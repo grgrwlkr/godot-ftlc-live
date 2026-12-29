@@ -5,14 +5,14 @@
 #include <cstdio>
 
 namespace {
-constexpr int default_count = 10000;
-constexpr int default_colors = 8;
-constexpr double default_scale = 1.0;
-constexpr double default_glow = 0.0;
 constexpr ftlc::Color palette[]{0x157677, 0x299a90, 0xf1b361, 0xe4664c,
                                 0xf7dbaa, 0x486597, 0x7b9fc2, 0x365977};
 
 void city(ftlc::Frame &frame) {
+    const int default_count = FTLC_LIVE(frame, BuildingCount, 10000);
+    const int default_colors = FTLC_LIVE(frame, PaletteSize, 8);
+    const double default_scale = FTLC_LIVE(frame, Scale, 1.0);
+    const double default_glow = FTLC_LIVE(frame, Emission, 0.0);
     const auto count = int(frame.slider("Objects", default_count, 1000, 100000, 1000));
     const auto colors = int(frame.slider("Colors", default_colors, 1, 1024, 1));
     const auto scale = frame.slider("Height", default_scale, 0.25, 3.0, 0.05);

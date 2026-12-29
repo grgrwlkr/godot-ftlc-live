@@ -17,7 +17,7 @@ cd "$FTLC_TEST_SANDBOX"
 cp "$root/project.godot" "$root/demo.tscn" "$root/demo.gd" .
 cp -R "$root/addons/ftlc_live" addons/
 driver=editor_probe
-if [[ "${1:-}" == "--benchmark" ]]; then driver=benchmark; fi
+if [[ "${1:-}" == "--benchmark" || "${1:-}" == "--startup" ]]; then driver=benchmark; fi
 cp "$root/tests/$driver.gd" addons/test_driver/probe.gd
 cat > addons/test_driver/plugin.cfg <<'CONFIG'
 [plugin]
@@ -42,13 +42,14 @@ run_checked() {
     fi
     grep -E '^PASS|^CHECK|^VISUAL' "$log"
 }
-if [[ "${1:-}" == "--visual" || "${1:-}" == "--benchmark" ]]; then
+if [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
     : "${FTLC_CAPTURE_DIR:?Set an absolute path for the screenshots}"
     [[ "$FTLC_CAPTURE_DIR" == /* ]]
     mkdir -p "$FTLC_CAPTURE_DIR"
     export FTLC_VISUAL=1
     export FTLC_BENCH_REPS="${FTLC_BENCH_REPS:-9}"
     mode="${1#--}"
+    if [[ "$mode" == startup ]]; then export FTLC_BENCH_STARTUP=1; else export FTLC_BENCH_STARTUP=0; fi
     run_checked "$mode" "PASS $mode" --editor --single-window --resolution "${FTLC_WINDOW:-2160x1250}" --position 14000,14000 --audio-driver Dummy --quit-after 195000
 else
     export FTLC_VISUAL=0

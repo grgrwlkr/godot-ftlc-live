@@ -19,3 +19,9 @@ Version 0.2 replaces per-shape text as the editor SDK default. The 100,000-box t
 ## 2026-12-29 · Opt-in process reuse
 
 The editor can request additional complete frames from a program using `ftlc::serve`. This avoids paying for a new process for every slider event. It replaces the always-relaunch rule only for callbacks that explicitly opt in. Ordinary `Frame` programs still require a successful exit. Reused programs commit one complete validated response per sequence number, retain global state across requests and are stopped on a rebuild, source switch, Stop or plugin shutdown. Both modes keep explicit Start, timeouts and the last valid preview.
+
+## 2026-12-30 · Reuse identical native executables across source saves
+
+Native FTLC remains the only compiler and runtime path. Launch measurements on Apple silicon showed the first launch of a fresh executable was much slower than rerunning the same file. Version 0.3 replaces the per-build compiler output name with a stable staging name and keeps up to eight byte-verified images of at most 2 MiB each per session. Every edit still compiles, but compilation can begin during the quiet period. Only a validated build may run. Every source save starts a fresh process so program state resets.
+
+The optional `FTLC_LIVE` macro lets the compiler pass named literals through its own preprocessing notes. This keeps common tuning edits from changing the executable. The editor verifies the inputs and passes them through the existing argument channel. Ordinary C++ calculations, direct program output and slider-only process reuse retain their previous semantics. No system security settings or additional runtimes are required.

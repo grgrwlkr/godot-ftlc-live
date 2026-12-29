@@ -132,12 +132,21 @@ func _run() -> void:
 	if visual:
 		await _capture("beacon")
 	var initial_id: int = view.preview._subject.get_instance_id()
-	var changed := original.replace("tower_height = 4.6", "tower_height = 6.2").replace("0xe64b38", "0x287bd8")
+	var first_child: int = view.session._child.child_pid()
+	var first_program: String = view.session._binary
+	var changed := original.replace("TowerHeight, 4.6", "TowerHeight, 6.2").replace("0xe64b38", "0x287bd8")
 	var now := Time.get_ticks_msec()
 	_write(SOURCE, changed)
 	if not _check(await _until(func(): return good == 2 or bad > 0) and "6.20 m" in view.output.text and view.preview._subject.get_instance_id() != initial_id, "external .cpp save applies new geometry"):
 		return
 	first_save_ms = Time.get_ticks_msec() - now
+	var paints := []
+	for batch in last_frame.batches:
+		paints.append(batch.rgb)
+	if not _check(view.session.reused_program and view.session._binary == first_program and
+			view.session._child.child_pid() != first_child and paints.has(0x287bd8) and not paints.has(0xe64b38) and
+			not view.output.text.contains("FTLC-Live/value/1"), "identical executable, fresh process and updated RGB"):
+		return
 	print("CHECK end_to_end_save_ms=", first_save_ms, " compile_run_ms=", last_ms, " pid=", pid)
 	if visual:
 		await _capture("changed")
@@ -157,8 +166,10 @@ func _run() -> void:
 	if not _check(view.session._child._pipes.get("pid") == beacon_pid and view.session._child.reusable(), "beacon reuses one child for slider and reset"):
 		return
 	var last_id: int = view.preview._subject.get_instance_id()
-	_write(SOURCE, changed.replace("6.2;", "missing_height;"))
-	if not _check(await _until(func(): return bad > 0) and "missing_height" in view.output.text and view.preview._subject.get_instance_id() == last_id, "diagnostic with previous scene intact"):
+	_write(SOURCE, changed.replace("TowerHeight, 6.2", "TowerHeight, missing_height"))
+	if not _check(await _until(func(): return bad > 0) and "missing_height" in view.output.text.get_slice("\n", 0) and
+			not view.output.text.contains("FTLC-Live/value/1") and view.preview._subject.get_instance_id() == last_id,
+			"diagnostic first with previous scene intact"):
 		return
 	if not _check(_gone(beacon_pid), "source edit terminates the old parameter process"):
 		return
@@ -166,6 +177,9 @@ func _run() -> void:
 		await _capture("error")
 	_write(SOURCE, original)
 	if not _check(await _until(func(): return good == 5) and "4.60 m" in view.output.text and bad == 1, "self-recovery after a syntax error"):
+		return
+	if not _check(view.session._binary == first_program and "0xe64b38" in view.session._source_args,
+			"restored source values override the previous revision"):
 		return
 	var root := EditorInterface.get_edited_scene_root()
 	view.mirror.button_pressed = true
@@ -256,6 +270,8 @@ func _run() -> void:
 		return
 	if not await _parameter_failure(source):
 		return
+	if not await _edits(source):
+		return
 	_write(source, "int main(){volatile int wait = 3; while(wait){} return 0;}")
 	if not _check(await _until(func(): return view.session.phase == view.session.Phase.RUNNING and view.session._child.child_pid() > 0), "shutdown during execution"):
 		return
@@ -266,6 +282,49 @@ func _run() -> void:
 	if not _check(_gone(running) and not DirAccess.dir_exists_absolute(work) and not is_instance_valid(live), "plugin disable has no process or cache left"):
 		return
 	_finish("editor")
+
+
+func _edits(source: String) -> bool:
+	var declaration := """
+#include <ftlc_live.hpp>
+#include "settings.hpp"
+int main(int argc, char **argv) {
+    ftlc::Frame f(argc, argv);
+    const auto h = HEIGHT(f);
+    const auto size = h * 2.0;
+    f.box({0,0,0}, {1,size,1}, 0x42aabb);
+    std::printf("size=%.2f\\n", size);
+    return f.finish();
+}
+"""
+	var header := "res://settings.hpp"
+	_write(header, "#define HEIGHT(f) FTLC_LIVE(f, TestHeight, 1.25)\n")
+	_write(source, declaration)
+	if not _check(await _until(func(): return good >= 20 or bad > 12) and good == 20 and "size=2.50" in last_frame.text,
+			"one-shot value supplied by an included header"):
+		return false
+	var original_program: String = view.session._binary
+	var builds: int = view.session.compile_count
+	_write(header, "#define HEIGHT(f) FTLC_LIVE(f, TestHeight, 2.50)\n")
+	if not _check(await _until(func(): return good >= 21 or bad > 12) and good == 21 and "size=5.00" in last_frame.text and
+			view.session.reused_program and view.session.compile_count == builds + 1, "header-only edit rechecks build and updates value"):
+		return false
+	_write(source, declaration.replace("h * 2.0", "h + 2.0"))
+	if not _check(await _until(func(): return good >= 22 or bad > 12) and good == 22 and "size=4.50" in last_frame.text and
+			not view.session.reused_program and view.session._binary != original_program, "changed calculation uses a new program"):
+		return false
+	_write(source, declaration)
+	if not _check(await _until(func(): return good >= 23 or bad > 12) and good == 23 and "size=5.00" in last_frame.text and
+			view.session._binary == original_program and view.session.reused_program, "undo restores the matching image"):
+		return false
+	var last_id: int = view.preview._subject.get_instance_id()
+	_write(header, "#define HEIGHT(f) FTLC_LIVE(f, TestHeight, 3.0 + 1.0)\n")
+	if not _check(await _until(func(): return bad >= 13 or good > 23) and good == 23 and "FTLC_LIVE" in last_error and
+			view.preview._subject.get_instance_id() == last_id, "expressions in value slots fail without showing stale values"):
+		return false
+	_write(header, "#define HEIGHT(f) FTLC_LIVE(f, TestHeight, 1.75)\n")
+	return _check(await _until(func(): return good >= 24 or bad > 13) and good == 24 and "size=3.50" in last_frame.text,
+			"recover after invalid source input")
 
 
 func _compare_beacon(code: String) -> bool:
@@ -434,7 +493,7 @@ func _measure_saves(contents: String, repeats: int) -> void:
 	for i in range(repeats):
 		var target := good + 1
 		var new_height := 4.13 + i * 0.11
-		var edit := contents.replace("tower_height = 6.2", "tower_height = %.2f" % new_height)
+		var edit := contents.replace("TowerHeight, 6.2", "TowerHeight, %.2f" % new_height)
 		var start := Time.get_ticks_msec()
 		_write(SOURCE, edit)
 		if not _check(await _until(func(): return good >= target or bad > 0) and bad == 0 and ("%.2f m" % new_height) in view.output.text, "sample %d" % i):

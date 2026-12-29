@@ -44,6 +44,10 @@ Each batch starts with a 28-byte header followed immediately by its instance dat
 
 Each instance starts with three rows of four floats. Row `i` contains the X, Y, Z basis components along axis `i` followed by the translation along that axis. Stride 16 adds normalized sRGB red, green, blue and opaque alpha. This matches [Godot's MultiMesh buffer](https://docs.godotengine.org/en/4.8/classes/class_renderingserver.html#class-renderingserver-method-multimesh-set-buffer). The decoder checks length, counts, material values, finite transforms, range, positive determinant and color channels before assignment.
 
+## Native source inputs
+
+The editor enables `FTLC_LIVE_VALUES` when compiling the packed SDK. For `FTLC_LIVE(frame, Height, 4.6)` the preprocessor emits a reserved note containing `FTLC-Live/value/1 Height 4.6`. The plugin removes those notes from the displayed diagnostics. After a successful compile it validates the names and literals and appends `@Height` and `4.6` as two separate arguments. No source text is evaluated by the editor. These inputs are independent of the 16 slider slots. They remain fixed until the next source build and are repeated in each `@next` request. The request line including its newline must fit in 4,095 bytes.
+
 ## Lifetime and limits
 
 A one-shot preview must exit with status 0. A reusable producer sends the initial frame with sequence 0, flushes stdout, then waits for `@next N` followed by optional alternating key and decimal value tokens and a newline on stdin. Each request carries the entire override set. Numbers increase by one. The next response must echo the number in a complete mode 1 frame. Unsolicited frames are unsupported. EOF on stdin ends the loop.

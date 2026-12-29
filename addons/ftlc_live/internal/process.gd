@@ -15,11 +15,11 @@ var _sequence := 0
 var _waiting := false
 
 
-func start(path: String, args: PackedStringArray, timeout_ms: int, preview := false) -> bool:
+func start(path: String, args: PackedStringArray, timeout_ms: int, preview := false, on_build := Callable()) -> bool:
 	if _reader != null or not _pipes.is_empty() or path.is_empty():
 		return false
 	_sequence = 0
-	return _begin(timeout_ms, preview, path, args)
+	return _begin(timeout_ms, preview, path, args, on_build)
 
 
 func child_pid() -> int:
@@ -34,7 +34,7 @@ func reusable() -> bool:
 
 
 func request(args: PackedStringArray, timeout_ms: int) -> bool:
-	if not _waiting or args.size() > 32 or args.size() % 2 or not OS.is_process_running(_pipes.pid):
+	if not _waiting or args.size() > 64 or args.size() % 2 or not OS.is_process_running(_pipes.pid):
 		cancel()
 		return false
 	_sequence += 1
@@ -45,27 +45,28 @@ func request(args: PackedStringArray, timeout_ms: int) -> bool:
 			return false
 		line += " " + value
 	var bytes := (line + "\n").to_utf8_buffer()
-	if bytes.size() >= 2048 or not _pipes.stdio.store_buffer(bytes):
+	if bytes.size() >= 4096 or not _pipes.stdio.store_buffer(bytes):
 		cancel()
 		return false
 	return _begin(timeout_ms, true)
 
 
-func _begin(timeout_ms: int, preview: bool, path := "", args := PackedStringArray()) -> bool:
+func _begin(timeout_ms: int, preview: bool, path := "", args := PackedStringArray(), on_build := Callable()) -> bool:
 	_waiting = false
 	_stop = Semaphore.new()
 	_reader = Thread.new()
 	var deadline := Time.get_ticks_msec() + timeout_ms
-	if _reader.start(_execute.bind(path, args, deadline, preview)) != OK:
+	if _reader.start(_execute.bind(path, args, deadline, preview, on_build)) != OK:
 		_reader = null
 		cancel()
 		return false
 	return true
 
 
-func _execute(path: String, args: PackedStringArray, deadline: int, preview: bool) -> Dictionary:
+func _execute(path: String, args: PackedStringArray, deadline: int, preview: bool, on_build: Callable) -> Dictionary:
 	if _stop.try_wait():
 		return {}
+	var start := Time.get_ticks_usec()
 	if not path.is_empty():
 		# Spawning a newly built executable can take a full frame or longer.
 		var opened := OS.execute_with_pipe(path, args, false)
@@ -74,7 +75,14 @@ func _execute(path: String, args: PackedStringArray, deadline: int, preview: boo
 		_launch_lock.lock()
 		_pipes = opened
 		_launch_lock.unlock()
-	return _receive(_pipes, _stop, deadline, preview, _sequence)
+	var timing := {"started": start, "spawn_us": Time.get_ticks_usec() - start, "first_us": -1}
+	var result := _receive(_pipes, _stop, deadline, preview, _sequence, timing)
+	if on_build.is_valid() and result.get("code", -1) == 0:
+		result["program"] = on_build.call()
+	timing["total_us"] = Time.get_ticks_usec() - start
+	timing.erase("started")
+	result["timing"] = timing
+	return result
 
 
 func poll() -> Dictionary:
@@ -115,7 +123,8 @@ func _close(terminate: bool) -> void:
 	_pipes.clear()
 
 
-static func _receive(pipes: Dictionary, stop: Semaphore, deadline: int, preview: bool, sequence: int) -> Dictionary:
+static func _receive(pipes: Dictionary, stop: Semaphore, deadline: int, preview: bool, sequence: int,
+		timing: Dictionary) -> Dictionary:
 	var out := PackedByteArray()
 	var err := PackedByteArray()
 	var offset := 0
@@ -133,6 +142,8 @@ static func _receive(pipes: Dictionary, stop: Semaphore, deadline: int, preview:
 		var before_err := err.size()
 		var drained := _read(pipes.stdio, out)
 		var err_drained := _read(pipes.stderr, err)
+		if timing.first_us < 0 and (not out.is_empty() or not err.is_empty()):
+			timing.first_us = Time.get_ticks_usec() - timing.started
 		if preview and not offset and out.size() > before:
 			offset = out.find(0, before) + 1
 		var prefix := offset - 1 if offset else out.size()

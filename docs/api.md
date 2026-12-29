@@ -17,6 +17,30 @@ Create one `ftlc::Frame frame(argc, argv)` in `main`. Add shapes, then `return f
 
 Colors are sRGB integers such as `0xff8844`. Glow sets material emission in the range 0–16. Keep dimensions and radii above `0.00001`, except for the tip of a cone.
 
+## Editable source values
+
+For a number or color that you tune in a C++ editor, wrap the literal in `FTLC_LIVE`. Each save still invokes the native compiler and checks dependencies. FTLC emits the source value in a reserved compiler note. The plugin supplies it to the program as data. When only the value changed and its type stayed the same, the generated executable can be identical to one already run in this session.
+
+```cpp
+#include <ftlc_live.hpp>
+
+int main(int argc, char **argv) {
+    ftlc::Frame frame(argc, argv);
+    const auto height = FTLC_LIVE(frame, TowerHeight, 4.6);
+    const auto stripe = FTLC_LIVE(frame, Stripe, 0xe64b38);
+    frame.box({0, height / 2, 0}, {2, height, 2}, stripe);
+    return frame.finish();
+}
+```
+
+- Use a frame constructed with `argc, argv` or the frame passed to a `serve` callback. The editor reserves key/value pairs beginning with `@` for these inputs.
+- Use up to 16 unique, unquoted names. Each name starts with an ASCII letter and contains up to 32 ASCII letters, digits or underscores. The name in the example is `TowerHeight`.
+- Supply one unsuffixed decimal `int` or `double` literal or a hexadecimal RGB integer such as `0xff8844`. Keep the literal within 40 characters. Use `6.0` to keep a `double` when changing `4.6`. Put formulas, variables and function calls outside the macro. The value in the editor is a runtime value and cannot initialize a `constexpr`.
+- A change to the type or computation may generate a different executable. On macOS its first launch can take substantially longer than launching an existing file. The timer tooltip reports reuse and time to first output, including any work done before the first write.
+- Without the editor's compile flags, or with `FTLC_LIVE_TEXT`, the macro expands to its literal. Plain C++ programs do not need the macro.
+
+The session keeps at most eight compiler outputs of up to 2 MiB each. Before reuse it compares the entire fresh output with the saved bytes and verifies the file on disk again. This also helps with comments and undo. Larger executables still run through the normal path. Every accepted build starts a new process, including on a cache hit. No compiled program is shared across sessions.
+
 ## Parameters
 
 Pass `argc` and `argv` to the frame so the program receives overrides. Slider keys must be unique, start with an ASCII letter and contain at most 32 letters, digits or underscores. The minimum must be less than the maximum and the step must be positive.
@@ -65,8 +89,8 @@ One instance is one call to `box`, `sphere`, `cylinder`, `line` or `triangle`. T
 
 ## Input, output and limits
 
-- The compiler receives the selected source with `--cache=off -O0 -DFTLC_LIVE_BINARY=1`, the SDK include path, `-MMD -MT live -MF` and a unique output path. The build accepts one translation unit and its headers.
-- After a successful build the watcher polls at 40 ms for up to eight files totaling at most 256 KiB. Larger sets, failed builds and initial scans use 85 ms. The debounce interval is 32 ms. A fresh content check precedes publication. A busy or unfocused editor may take longer.
+- The compiler receives the selected source with `--cache=off --color=never -O0 -DFTLC_LIVE_BINARY=1 -DFTLC_LIVE_VALUES=1`, the SDK include path, `-MMD -MT live -MF` and a stable output name inside a private session directory. The build accepts one translation unit and its headers.
+- After a successful build the watcher polls at 40 ms for up to eight files totaling at most 256 KiB. Larger sets, failed builds and initial scans use 85 ms. Compilation overlaps the 32 ms quiet period after a detected edit. The editor rechecks the inputs before launching the compiled program and again before publishing a frame. A busy or unfocused editor may take longer.
 - Plain UTF-8 stdout still works. The bundled header uses the [version 2 format](protocol.md) in the editor. Each frame can have 100,000 shapes, 4,096 batches and 16 controls. Coordinates and scalar magnitudes are limited to 100,000. The maximum binary size is 6,514,760 bytes, including all headers and the trailer.
 - Older `@ftlc 1` streams remain supported with their original limit of 4,096 shapes. To request this format explicitly, put `#define FTLC_LIVE_TEXT` before including the header. Text frames end with `@end N`. In either version lines beginning with `@` inside a frame are reserved. Keep text free of NUL bytes.
 - A build has 15 s and a run or parameter request has 5 s. Idle time between callbacks is unlimited. Combined text output and stderr are capped at 2 MiB per build or response, separate from the binary budget. The panel shows up to 32,768 characters per stream, with shorter failure diagnostics.

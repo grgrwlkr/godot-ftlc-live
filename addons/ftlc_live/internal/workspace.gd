@@ -341,6 +341,10 @@ func _on_success(frame: Dictionary, elapsed_ms: int, built: bool) -> void:
 	var run_label := _t("Build, run and validate", "Сборка, запуск и проверка") if built else _t("Run and validate", "Запуск и проверка")
 	_timing.tooltip_text = "%s  %d%s\n%s  %.1f%s" % [run_label, elapsed_ms, _t(" ms", " мс"),
 			_t("Apply in editor", "Обновление в редакторе"), apply_ms, _t(" ms", " мс")]
+	if built and session.reused_program:
+		_timing.tooltip_text += "\n" + _t("Reused an identical executable", "Повторный запуск идентичной сборки")
+	if built and session.run_timing.first_us >= 0:
+		_timing.tooltip_text += "\n" + _t("Run to first output  %.1f ms", "От запуска до первого вывода  %.1f мс") % (session.run_timing.first_us / 1000.0)
 
 
 func _on_error(stage: String, detail: String) -> void:

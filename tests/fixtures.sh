@@ -36,4 +36,19 @@ for request in '@next 2' '@next 1 bad' '@other 1'; do
     printf '%s\n' "$request" | ./packed > rejected-stream.bin || status=$?
     test "$status" = 1
 done
+check_values() {
+    local name=$1 source rc=0
+    shift
+    source="$root/addons/ftlc_live/examples/$name.cpp"
+    "${compiler[@]}" -I "$root/addons/ftlc_live/include" -DFTLC_LIVE_BINARY=1 "$source" -o literal
+    "${compiler[@]}" -I "$root/addons/ftlc_live/include" -DFTLC_LIVE_BINARY=1 -DFTLC_LIVE_VALUES=1 "$source" -o values
+    ./literal </dev/null > literal.bin
+    ./values "$@" </dev/null > supplied.bin
+    cmp literal.bin supplied.bin
+    ./values </dev/null > invalid.bin 2> reject.log || rc=$?
+    test "$rc" = 1
+    grep -q 'missing or invalid value' reject.log
+}
+check_values beacon @TowerHeight 4.6 @Stripe 0xe64b38
+check_values city @BuildingCount 10000 @PaletteSize 8 @Scale 1.0 @Emission 0.0
 printf 'PASS C++ fixtures %s\n' "${compiler[0]##*/}"

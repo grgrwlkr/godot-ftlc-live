@@ -50,6 +50,18 @@ The driver alternates one-shot (`once`) and reusable (`live`) programs across 1,
 
 In `samples.jsonl`, use `repeat >= 0`, `colors == 8` and `mode` equal to `once` or `live` for the measured runs. Each row records microseconds from closing the saved file or delivering a control event to the updated model (`total_us`). `wait_us`, `build_us`, `run_us` and `apply_us` divide this interval at session phase changes. `gap_us` is the longest observed interval between editor process callbacks in that attempt. It can include unrelated editor work. These measurements exclude physical presentation latency. Screenshots and rendering counts are captured separately, outside the timed interval.
 
+## Measure startup separately
+
+```sh
+export FTLC_CAPTURE_DIR="$PWD/build/startup"
+export FTLC_WINDOW=2240x1270
+FTLC_BENCH_REPS=12 bash tests/run.sh --startup
+```
+
+The driver alternates a changed multiplier (`edit=logic`) and a decimal passed by `FTLC_LIVE` (`edit=value`). Each pair produces the same height at the same instance count. One warm-up per combination is marked `repeat=-1`. The process prints and flushes a short marker on entry to `main`. No process is kept alive across source saves. Slider-only changes are a separate benchmark.
+
+`first_us` starts in the launch worker immediately before the OS call and ends at the first observed output. It includes pipe polling. `spawn_us` is the time until the OS launch call returns. `child_us` covers the full request through decoding, and `compiler_us` covers the build worker including executable selection. These intervals overlap, so do not add them together. `reused` refers to an identical file on disk. The row also records the entire `total_us` from closing the edited file until the model and panel are updated. For a second series use a fresh directory and a distinct `FTLC_BENCH_OFFSET`, for example 25.
+
 ## Packaging
 
 ```sh
