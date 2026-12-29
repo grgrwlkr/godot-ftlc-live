@@ -1,0 +1,236 @@
+@tool
+extends RefCounted
+## One explicitly armed file. A newer edit always invalidates an older job.
+
+const Child := preload("process.gd")
+const Watcher := preload("watcher.gd")
+const Protocol := preload("protocol.gd")
+const INCLUDE_DIR := "res://addons/ftlc_live/include"
+const POLL_MS := 85
+const DEBOUNCE_MS := 75
+const SLIDER_MS := 55
+
+enum Phase { STOPPED, WATCHING, PENDING, COMPILING, RUNNING }
+
+signal status_changed(phase: Phase)
+signal completed(frame: Dictionary, elapsed_ms: int, recompiled: bool)
+signal failed(stage: String, detail: String)
+
+var phase := Phase.STOPPED
+var source := ""
+var compiler := ""
+var compile_count := 0
+var run_count := 0
+var compile_timeout_ms := 15000
+var run_timeout_ms := 5000
+
+var _child := Child.new()
+var _watcher := Watcher.new()
+var _workspace := ""
+var _binary := ""
+var _deps := ""
+var _next_poll := 0
+var _due := 0
+var _started := 0
+var _needs_compile := true
+var _compiled := false
+var _recompiled := false
+var _settings := {}
+var _warnings := ""
+var _rerun := false
+var _pending_result: Dictionary = {}
+var _validating := false
+
+
+static func find_compiler() -> String:
+	var candidates := PackedStringArray()
+	if OS.has_environment("FTLC"):
+		candidates.append(OS.get_environment("FTLC"))
+	var home := OS.get_environment("HOME")
+	candidates.append(home.path_join(".local/bin/ftlc"))
+	candidates.append("/opt/homebrew/bin/ftlc")
+	candidates.append("/usr/local/bin/ftlc")
+	for directory in OS.get_environment("PATH").split(":", false):
+		if directory.is_absolute_path():
+			candidates.append(directory.path_join("ftlc"))
+	for path in candidates:
+		if path.is_absolute_path() and FileAccess.file_exists(path):
+			return path
+	return ""
+
+
+func start(file: String, tool: String) -> void:
+	stop()
+	if not file.is_absolute_path() or not FileAccess.file_exists(file):
+		failed.emit("Source", "Choose an existing .cpp file.")
+		return
+	if not tool.is_absolute_path() or not FileAccess.file_exists(tool):
+		failed.emit("Compiler", "Choose the FTLC executable in Settings.")
+		return
+	source = file.simplify_path()
+	compiler = tool
+	var root := OS.get_cache_dir().path_join("godot-ftlc-live")
+	if DirAccess.make_dir_recursive_absolute(root) != OK:
+		failed.emit("Cache", "Cannot create a private working directory.")
+		return
+	var dir := root.path_join("%d-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec(), get_instance_id()])
+	if DirAccess.make_dir_absolute(dir) != OK:
+		failed.emit("Cache", "Cannot create a unique working directory.")
+		return
+	_workspace = dir
+	_binary = dir.path_join("preview-0")
+	_deps = dir.path_join("preview.d")
+	_settings.clear()
+	_watcher.reset(source)
+	_next_poll = 0
+	_queue(0, true)
+
+
+func stop() -> void:
+	_child.cancel()
+	_watcher.reset("")
+	_pending_result = {}
+	_validating = false
+	_compiled = false
+	_rerun = false
+	if not _workspace.is_empty():
+		for path in [_binary, _deps]:
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
+		DirAccess.remove_absolute(_workspace)
+		_workspace = ""
+	_set_phase(Phase.STOPPED)
+
+
+func rebuild() -> void:
+	if phase != Phase.STOPPED:
+		_queue(0, true)
+
+
+func set_parameters(values: Dictionary) -> void:
+	_settings = values.duplicate()
+	if phase == Phase.STOPPED or not _compiled:
+		return
+	if phase == Phase.RUNNING:
+		_rerun = true
+	elif phase == Phase.WATCHING or (phase == Phase.PENDING and not _needs_compile):
+		_queue(SLIDER_MS, false)
+
+
+func tick() -> void:
+	if phase == Phase.STOPPED:
+		return
+	var now := Time.get_ticks_msec()
+	if _watcher.sample_ready():
+		if _watcher.collect():
+			_queue(DEBOUNCE_MS, true)
+		elif _validating:
+			_validating = false
+			var finished := _pending_result
+			_pending_result = {}
+			_on_process_exit(finished)
+			return
+	if not _watcher.sampling() and (now >= _next_poll or not _pending_result.is_empty()):
+		_next_poll = now + POLL_MS
+		_validating = not _pending_result.is_empty()
+		_watcher.start_sample()
+	if phase == Phase.PENDING and now >= _due:
+		_started = now
+		_recompiled = _needs_compile
+		if _needs_compile:
+			_compile()
+		else:
+			_run()
+	elif phase == Phase.COMPILING or phase == Phase.RUNNING:
+		if _pending_result.is_empty():
+			# Validate against a snapshot requested *after* exit. A save can
+			# arrive between the polling interval and the last output byte.
+			_pending_result = _child.poll()
+
+
+func _queue(delay: int, compile_again: bool) -> void:
+	_child.cancel()
+	_pending_result = {}
+	_validating = false
+	_rerun = false
+	_due = Time.get_ticks_msec() + delay
+	_needs_compile = compile_again
+	if compile_again:
+		_compiled = false
+	_set_phase(Phase.PENDING)
+
+
+func _compile() -> void:
+	if not FileAccess.file_exists(source):
+		_fail("Source", "File missing. Restore it to resume.")
+		return
+	for path in [_binary, _deps]:
+		if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
+			_fail("Cache", "Cannot replace a previous build.")
+			return
+	_binary = _workspace.path_join("preview-%d" % (compile_count + 1))
+	var args := PackedStringArray(["--cache=off", "-O0", "-I", ProjectSettings.globalize_path(INCLUDE_DIR),
+		"-MMD", "-MT", "live", "-MF", _deps, source, "-o", _binary])
+	compile_count += 1
+	if not _child.start(compiler, args, compile_timeout_ms):
+		_fail("Compile", "Cannot launch FTLC. Check the compiler path and permissions.")
+		return
+	_set_phase(Phase.COMPILING)
+
+
+func _run() -> void:
+	_rerun = false
+	var args := PackedStringArray()
+	for key in _settings:
+		args.append(key)
+		args.append(String.num(_settings[key], 12))
+	run_count += 1
+	if not _child.start(_binary, args, run_timeout_ms):
+		_fail("Run", "Cannot launch the compiled preview.")
+		return
+	_set_phase(Phase.RUNNING)
+
+
+func _on_process_exit(result: Dictionary) -> void:
+	if phase == Phase.RUNNING and _rerun:
+		_queue(SLIDER_MS, false)
+		return
+	var stage := "Compile" if phase == Phase.COMPILING else "Run"
+	if result.has("error"):
+		_fail(stage, result.error)
+		return
+	if result.code != 0:
+		if phase == Phase.COMPILING:
+			_watcher.track_failed_includes(source)
+		var detail := ("%s\n%s" % [result.err, result.out]).strip_edges()
+		_fail(stage, "Exit %d\n%s" % [result.code, detail])
+		return
+	if phase == Phase.COMPILING:
+		var problem := _watcher.track(source, _deps)
+		if not problem.is_empty():
+			_fail("Watch", problem)
+			return
+		_warnings = result.err.strip_edges()
+		_compiled = true
+		_run()
+		return
+	var frame := Protocol.parse(result.out)
+	if frame.has("error"):
+		_fail("Preview", frame.error)
+		return
+	frame["diagnostics"] = ("%s\n%s" % [_warnings, result.err]).strip_edges()
+	for key in _settings.keys():
+		if not frame.controls.has(key):
+			_settings.erase(key)
+	_set_phase(Phase.WATCHING)
+	completed.emit(frame, Time.get_ticks_msec() - _started, _recompiled)
+
+
+func _set_phase(next: Phase) -> void:
+	phase = next
+	status_changed.emit(next)
+
+
+func _fail(stage: String, detail: String) -> void:
+	_set_phase(Phase.WATCHING)
+	failed.emit(stage, detail.left(16384))

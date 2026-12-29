@@ -1,0 +1,53 @@
+# FTLC Live for Godot
+
+[Русская инструкция](docs/README.ru.md) · [Download the plugin](https://github.com/grgrwlkr/godot-ftlc-live/releases/latest/download/ftlc-live-godot.zip) · [C++ API](docs/api.md)
+
+Save a C++ file and see its output in the **FTLC Live** tab in Godot 4.8. Inspect geometry with an orbit camera, change parameters without recompiling, or use ordinary stdout for a text-only program. A failed build leaves the last working model on screen.
+
+| Original C++ | After changing two constants and saving |
+|:---:|:---:|
+| ![A 4.6 m red lighthouse in the Godot editor](docs/images/beacon.png) | ![The same editor showing the new 6.2 m blue lighthouse](docs/images/changed.png) |
+
+## Try it
+
+1. Install [Godot 4.8](https://godotengine.org/download/) and [FTLC](https://rysana.com/ftlc). This release was tested with FTLC 0.5.4 on Apple silicon macOS. Other platforms are unverified.
+2. Clone this repository or [download the demo project](https://github.com/grgrwlkr/godot-ftlc-live/releases/latest/download/ftlc-live-demo.zip). Import `project.godot`. Select **FTLC Live** in the editor's main tab bar. No need to run the game.
+3. Check that `beacon.cpp` is selected. Press **Start**. If needed, use the tools button to select the FTLC executable. The plugin checks `FTLC`, `~/.local/bin/ftlc`, Homebrew, `/usr/local/bin` and the editor's `PATH`.
+4. Open [beacon.cpp](addons/ftlc_live/examples/beacon.cpp) in your code editor. Change `tower_height` from `4.6` to `6.2` and `stripe` from `0xe64b38` to `0x287bd8`. Save. The same running Godot editor should show a taller blue lighthouse. Change the **Tide** or **Pines** slider to rerun the executable without a build.
+5. Try an invalid expression. Inspect the [compiler diagnostic](docs/images/error.png), fix it and save. **Stop** cancels the running child and stops monitoring the file.
+
+**Run only trusted code.** Start authorizes native execution of the selected program, including subsequent edits and header changes. The program runs with your account's access to files and the network. A separate process and timeouts are not a security sandbox. Opening the project alone does not compile or launch C++.
+
+## Add it to an existing project
+
+Extract the plugin ZIP at the project root so that `res://addons/ftlc_live/plugin.cfg` exists. Enable **FTLC Live** under **Project → Project Settings → Plugins**. Choose a C++ source using the folder button. Start again after switching sources. The file-manager button reveals the selected file.
+
+A program with `int main()` can simply print text. For 3D, include the bundled header. The plugin supplies the include path.
+
+```cpp
+#include <ftlc_live.hpp>
+
+int main(int argc, char **argv) {
+    ftlc::Frame frame(argc, argv);
+    const auto height = frame.slider("Height", 2.0, 0.5, 5.0);
+    frame.box({0, height / 2, 0}, {2, height, 2}, 0x387fc9);
+    frame.sphere({0, height + 0.5, 0}, 0.5, 0xff9838);
+    return frame.finish();
+}
+```
+
+## Work in the editor
+
+- Drag to orbit, right-drag or middle-drag to pan, and scroll or pinch to zoom. Press **F** or click the frame button to recenter. With the preview focused, the arrow keys and **+** / **−** also work.
+- **In scene** mirrors the preview into the current `Node3D` scene in local coordinates. It is a temporary, ownerless layer. Stopping, changing scenes or disabling the plugin removes it. The model is excluded from saved scenes.
+- The circular arrow in the toolbar forces a build. The one next to **Parameters** restores the defaults in your program. The time shown covers compilation when needed, execution and output processing. File detection and screen presentation are outside that number.
+
+## Scope
+
+FTLC builds a single translation unit and its headers as a standalone program. The plugin watches dependencies reported by `-MMD`. On failed builds it also follows relative quoted includes. Each run starts a fresh process. The editor validates its output and replaces the preview only after a successful exit. The [macOS target in FTLC 0.5.4](https://github.com/rysana-os/ftlc/blob/0.5.4/docs/targets/a64-macos.md) cannot emit the dynamic libraries used by [GDExtension](https://docs.godotengine.org/en/4.8/tutorials/scripting/cpp/gdextension_cpp_example.html). Arbitrary engine classes, existing GDExtension binaries and the state of a running game are outside this workflow.
+
+See [the API and limits](docs/api.md), [verification instructions](docs/testing.md) and [design decisions](DECISIONS.md).
+
+## License
+
+[MIT](LICENSE) covers the plugin, header, tests and examples. Godot and FTLC are independent prerequisites distributed by their respective projects. This community plugin is unaffiliated with them.

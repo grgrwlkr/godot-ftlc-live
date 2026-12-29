@@ -1,0 +1,53 @@
+#!/bin/bash
+# Run on a build host. Source edits happen only in a temporary copy.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+engine=${GODOT:-$(command -v godot)}
+compiler=${FTLC:-$(command -v ftlc)}
+test -x "$engine" && test -x "$compiler"
+base=${TMPDIR:-/tmp}
+scratch=$(mktemp -d "${base%/}/ftlc-live-tests.XXXXXXXX")
+scratch=$(cd "$scratch" && pwd -P)
+trap 'rm -rf -- "$scratch"' EXIT
+export TMPDIR="$scratch/tmp/" HOME="$scratch/home" XDG_CACHE_HOME="$scratch/cache"
+export FTLC="$compiler" FTLC_TEST_SANDBOX="$scratch/project with spaces"
+mkdir -p "$TMPDIR" "$HOME" "$XDG_CACHE_HOME" "$FTLC_TEST_SANDBOX/addons/test_driver"
+cd "$FTLC_TEST_SANDBOX"
+cp "$root/project.godot" "$root/demo.tscn" "$root/demo.gd" .
+cp -R "$root/addons/ftlc_live" addons/
+cp "$root/tests/unit.gd" .
+cp "$root/tests/editor_probe.gd" addons/test_driver/probe.gd
+cat > addons/test_driver/plugin.cfg <<'CONFIG'
+[plugin]
+name="Live Test Driver"
+description="Runs only in an isolated test project"
+author="FTLC Live contributors"
+version="1"
+script="probe.gd"
+CONFIG
+sed -e 's|ftlc_live/plugin.cfg")|ftlc_live/plugin.cfg", "res://addons/test_driver/plugin.cfg")|' project.godot > project.tmp
+mv project.tmp project.godot
+grep -q "test_driver/plugin.cfg" project.godot
+run_checked() {
+    local log="$scratch/$1.log" marker="$2"
+    shift 2
+    if ! "$engine" --no-header --path . "$@" >"$log" 2>&1 ||
+       ! grep -q "^$marker" "$log" ||
+       grep -Eq 'SCRIPT ERROR:|^ERROR:|^FAIL:|^WARNING: .*leaked' "$log"; then
+        grep -E 'FAIL:|ERROR:|WARNING:|[.]gd:[0-9]|^PASS|^CHECK|^VISUAL' "$log" | tail -40 >&2 || true
+        tail -c 700 "$log" >&2
+        return 1
+    fi
+    grep -E '^PASS|^CHECK|^VISUAL' "$log"
+}
+if [[ "${1:-}" == "--visual" ]]; then
+    : "${FTLC_CAPTURE_DIR:?Set an absolute path for the screenshots}"
+    [[ "$FTLC_CAPTURE_DIR" == /* ]]
+    mkdir -p "$FTLC_CAPTURE_DIR"
+    export FTLC_VISUAL=1
+    run_checked visual "PASS visual" --editor --single-window --resolution "${FTLC_WINDOW:-2160x1250}" --position 14000,14000 --audio-driver Dummy --quit-after 9000
+else
+    export FTLC_VISUAL=0
+    run_checked unit "PASS unit" --headless --script res://unit.gd
+    run_checked editor "PASS editor" --headless --editor --quit-after 14000
+fi
