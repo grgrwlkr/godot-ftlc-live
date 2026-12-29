@@ -60,9 +60,10 @@ elif [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
 else
     export FTLC_VISUAL=0
     bash "$root/tests/fixtures.sh"
-    cp "$root/tests/unit.gd" "$root/tests/packed.gd" "$root/tests/runtime.gd" "$root/tests/play.gd" .
+    cp "$root/tests/unit.gd" "$root/tests/packed.gd" "$root/tests/runtime.gd" "$root/tests/transport.gd" "$root/tests/play.gd" .
     run_checked unit "PASS unit" --headless --script res://unit.gd
     run_checked packed "PASS packed" --headless --script res://packed.gd
+    run_checked transport "PASS transport" --headless --script res://transport.gd
     run_checked runtime "PASS runtime" --headless --script res://runtime.gd
     run_checked play "PASS play" --headless --script res://play.gd
     run_checked editor "PASS editor" --headless --editor --quit-after 14000

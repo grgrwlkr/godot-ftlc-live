@@ -4,7 +4,9 @@
 
 Save a C++ file and see its output in the **FTLC Live** tab in Godot 4.8. Inspect geometry with an orbit camera, change parameters without recompiling, or use ordinary stdout for a text-only program. A failed build leaves the last working model on screen.
 
-**Version 0.4** adds [live C++ steps in a running game](docs/runtime.md). Press **F5** in the demo and click **Start motion.cpp**. In [motion.cpp](addons/ftlc_live/examples/motion.cpp) change `Speed, 2.0` to `Speed, -3.0` and save. The marker reverses from its current position. Break the expression and the previous build keeps moving. The game owns the state and sends it with each step.
+**Version 0.4.1** fixes interrupted [native steps](docs/runtime.md) and slider updates on Macs with small pipe buffers. Replace the complete `addons/ftlc_live` folder and re-export any shipped game. The C++ API and message sizes are unchanged.
+
+Press **F5** in the demo and click **Start motion.cpp**. In [motion.cpp](addons/ftlc_live/examples/motion.cpp) change `Speed, 2.0` to `Speed, -3.0` and save. The marker reverses from its current position. Break the expression and the previous build keeps moving. The game owns the state and sends it with each step.
 
 The editor tab reuses identical native builds. Use `FTLC_LIVE(frame, Height, 4.6)` for a number you edit frequently in C++. The compiler checks the source on every save. The editor passes the new value to a fresh process and can reuse the executable when every byte matches. A change to the calculation still produces a new program.
 

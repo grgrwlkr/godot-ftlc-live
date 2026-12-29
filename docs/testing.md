@@ -72,6 +72,8 @@ The script exports an installable plugin and a standalone demo from the current 
 
 ## Native game steps
 
+The default suite runs `tests/transport.gd` with real FTLC children. A test wrapper models a narrow nonblocking pipe, including a failed write before any bytes are sent and stalls between chunks. The test compares the bytes received by the native echo program, including split UTF-8, the 512-byte boundary and the maximum legal request. It also covers timeouts, a rejected probe with stderr, cancellation and a long slider update whose final value must reach the preview.
+
 The default suite also runs `tests/runtime.gd` and `tests/play.gd`. The first test edits a C++ header, rejects broken builds and bad replies, retries a rejected first gameplay step, kills a stalled probe, runs a prebuilt program and checks child shutdown. The second instantiates the demo scene, presses Start and switches from forward to reverse motion while preserving the angle. Both require a disposable project. The [runtime guide](runtime.md) describes the manual check.
 
 For a graphical check, set `FTLC_MOTION_CAPTURE` to an empty absolute directory and run `bash tests/run.sh --motion`. Inspect `stopped.png`, `motion.png`, `motion-error.png` and `reversed.png`. The driver also checks the direction from successive responses.

@@ -51,6 +51,9 @@ check_values() {
 }
 check_values beacon @TowerHeight 4.6 @Stripe 0xe64b38
 check_values city @BuildingCount 10000 @PaletteSize 8 @Scale 1.0 @Emission 0.0
+"${compiler[@]}" -I "$root/addons/ftlc_live/include" "$root/tests/steps.cpp" -o steps
+printf '0 small\n1 text\n' | ./steps > steps.txt
+printf '0 small\n1 text\n' | cmp - steps.txt
 "${compiler[@]}" -I "$root/addons/ftlc_live/include" "$root/addons/ftlc_live/examples/motion.cpp" -o motion
 printf '0 0 0.25\n1 0.5 0.5\n' | ./motion > motion.txt
 printf '0 0.5\n1 1.5\n' | cmp - motion.txt

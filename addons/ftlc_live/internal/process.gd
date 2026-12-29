@@ -4,6 +4,7 @@ extends RefCounted
 ## it joins. Only an idle parameter process accepts writes from the editor.
 
 const Wire := preload("packed_frame.gd")
+const PipeWriter := preload("pipe_writer.gd")
 const CHUNK := 65536
 const BURST := 8
 
@@ -13,6 +14,7 @@ var _reader: Thread
 var _stop: Semaphore
 var _sequence := 0
 var _waiting := false
+var _request := PackedByteArray()
 
 
 func start(path: String, args: PackedStringArray, timeout_ms: int, preview := false,
@@ -45,8 +47,8 @@ func request(args: PackedStringArray, timeout_ms: int) -> bool:
 			cancel()
 			return false
 		line += " " + value
-	var bytes := (line + "\n").to_utf8_buffer()
-	if bytes.size() >= 4096 or not _pipes.stdio.store_buffer(bytes):
+	_request = (line + "\n").to_utf8_buffer()
+	if _request.size() >= 4096:
 		cancel()
 		return false
 	return _begin(timeout_ms, true)
@@ -83,7 +85,7 @@ func _execute(path: String, args: PackedStringArray, deadline: int, preview: boo
 		_pipes = opened
 		_launch_lock.unlock()
 	var timing := {"started": start, "spawn_us": Time.get_ticks_usec() - start, "first_us": -1}
-	var result := _receive(_pipes, _stop, deadline, preview, _sequence, timing)
+	var result := _receive(_pipes, _stop, deadline, preview, _sequence, timing, _request)
 	if on_build.is_valid() and result.get("code", -1) == 0:
 		result["program"] = on_build.call()
 	timing["total_us"] = Time.get_ticks_usec() - start
@@ -121,6 +123,7 @@ func cancel() -> void:
 
 func _close(terminate: bool) -> void:
 	_waiting = false
+	_request = PackedByteArray()
 	if _pipes.is_empty():
 		return
 	if terminate and OS.is_process_running(_pipes.pid):
@@ -131,9 +134,10 @@ func _close(terminate: bool) -> void:
 
 
 static func _receive(pipes: Dictionary, stop: Semaphore, deadline: int, preview: bool, sequence: int,
-		timing: Dictionary) -> Dictionary:
+		timing: Dictionary, request: PackedByteArray) -> Dictionary:
 	var out := PackedByteArray()
 	var err := PackedByteArray()
+	var written := 0
 	var offset := 0
 	var info := {}
 	var pid: int = pipes.pid
@@ -145,10 +149,16 @@ static func _receive(pipes: Dictionary, stop: Semaphore, deadline: int, preview:
 		# Check liveness before draining so an exit between reads cannot drop
 		# the child's final bytes. Bound each burst to service stderr as well.
 		var running := OS.is_process_running(pid)
+		if running and written < request.size():
+			written = PipeWriter.advance(pipes.stdio, request, written)
+			if written < 0:
+				return {"error": "Cannot write the parameter request."}
 		var before := out.size()
 		var before_err := err.size()
 		var drained := _read(pipes.stdio, out)
 		var err_drained := _read(pipes.stderr, err)
+		if not out.is_empty() and written < request.size():
+			return {"error": "Preview response before request completion."}
 		if timing.first_us < 0 and (not out.is_empty() or not err.is_empty()):
 			timing.first_us = Time.get_ticks_usec() - timing.started
 		if preview and not offset and out.size() > before:

@@ -23,6 +23,7 @@ for variant in addon demo; do
         test -s addons/ftlc_live/include/ftlc_values.hpp
         test -s addons/ftlc_live/runtime.gd
         test -s addons/ftlc_live/internal/step_channel.gd
+        test -s addons/ftlc_live/internal/pipe_writer.gd
         test -s addons/ftlc_live/examples/motion.cpp
         test -s addons/ftlc_live/include/ftlc_live_binary.hpp
         test -s addons/ftlc_live/internal/packed_frame.gd

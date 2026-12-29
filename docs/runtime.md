@@ -58,6 +58,8 @@ func _process(delta: float) -> void:
 
 Requests and replies are nonempty UTF-8 lines. The payloads must contain no CR, LF or NUL. Requests are limited to 4,084 bytes and responses to 32,768 bytes, excluding the helper's sequence prefix and newline. Stderr is limited to 4,096 bytes between replies. The step timeout defaults to 3,000 ms and can be set with `timeout_ms`. The compiler has its own 15-second deadline. Idle workers may wait indefinitely.
 
+On macOS, a pipe can accept only 512 bytes after a short probe. Version 0.4.1 writes in chunks of at most 512 bytes on the supported Unix path. If a chunk cannot be written, the next `poll()` continues at the same offset within the original step deadline. A successful `submit` means the input is queued. Never submit the same input again while it is pending. If a write stalls until the deadline, the failure includes the byte counts. A child exit reports its exit code and any bounded stderr. Announce a successful gameplay update after `reply`, since the probe can succeed even when the first real step later fails.
+
 ## Ship a game without a compiler
 
 Build the step executable separately for the target OS and architecture. For example, from the demo root on the tested Mac:
