@@ -19,6 +19,11 @@ for variant in addon demo; do
         cd "$stage/$variant"
         test -s addons/ftlc_live/plugin.cfg
         test -s addons/ftlc_live/include/ftlc_live.hpp
+        test -s addons/ftlc_live/include/ftlc_tick.hpp
+        test -s addons/ftlc_live/include/ftlc_values.hpp
+        test -s addons/ftlc_live/runtime.gd
+        test -s addons/ftlc_live/internal/step_channel.gd
+        test -s addons/ftlc_live/examples/motion.cpp
         test -s addons/ftlc_live/include/ftlc_live_binary.hpp
         test -s addons/ftlc_live/internal/packed_frame.gd
         test -s addons/ftlc_live/internal/program_cache.gd

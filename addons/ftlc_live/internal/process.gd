@@ -15,11 +15,12 @@ var _sequence := 0
 var _waiting := false
 
 
-func start(path: String, args: PackedStringArray, timeout_ms: int, preview := false, on_build := Callable()) -> bool:
+func start(path: String, args: PackedStringArray, timeout_ms: int, preview := false,
+		on_build := Callable(), prepare := Callable()) -> bool:
 	if _reader != null or not _pipes.is_empty() or path.is_empty():
 		return false
 	_sequence = 0
-	return _begin(timeout_ms, preview, path, args, on_build)
+	return _begin(timeout_ms, preview, path, args, on_build, prepare)
 
 
 func child_pid() -> int:
@@ -51,21 +52,27 @@ func request(args: PackedStringArray, timeout_ms: int) -> bool:
 	return _begin(timeout_ms, true)
 
 
-func _begin(timeout_ms: int, preview: bool, path := "", args := PackedStringArray(), on_build := Callable()) -> bool:
+func _begin(timeout_ms: int, preview: bool, path := "", args := PackedStringArray(),
+		on_build := Callable(), prepare := Callable()) -> bool:
 	_waiting = false
 	_stop = Semaphore.new()
 	_reader = Thread.new()
 	var deadline := Time.get_ticks_msec() + timeout_ms
-	if _reader.start(_execute.bind(path, args, deadline, preview, on_build)) != OK:
+	if _reader.start(_execute.bind(path, args, deadline, preview, on_build, prepare)) != OK:
 		_reader = null
 		cancel()
 		return false
 	return true
 
 
-func _execute(path: String, args: PackedStringArray, deadline: int, preview: bool, on_build: Callable) -> Dictionary:
+func _execute(path: String, args: PackedStringArray, deadline: int, preview: bool,
+		on_build: Callable, prepare: Callable) -> Dictionary:
 	if _stop.try_wait():
 		return {}
+	if prepare.is_valid():
+		var problem: Dictionary = prepare.call()
+		if not problem.is_empty() or _stop.try_wait():
+			return problem
 	var start := Time.get_ticks_usec()
 	if not path.is_empty():
 		# Spawning a newly built executable can take a full frame or longer.

@@ -51,4 +51,15 @@ check_values() {
 }
 check_values beacon @TowerHeight 4.6 @Stripe 0xe64b38
 check_values city @BuildingCount 10000 @PaletteSize 8 @Scale 1.0 @Emission 0.0
+"${compiler[@]}" -I "$root/addons/ftlc_live/include" "$root/addons/ftlc_live/examples/motion.cpp" -o motion
+printf '0 0 0.25\n1 0.5 0.5\n' | ./motion > motion.txt
+printf '0 0.5\n1 1.5\n' | cmp - motion.txt
+"${compiler[@]}" -DFTLC_LIVE_BINARY=1 -I "$root/addons/ftlc_live/include" "$root/addons/ftlc_live/examples/motion.cpp" -o motion-hint
+./motion-hint </dev/null | grep -q 'Press Play'
+for request in '1 0 0' '0 invalid' '0 1 nan' '0 1' '0 1 2 extra'; do
+    status=0
+    printf '%s\n' "$request" | ./motion > reject.txt || status=$?
+    test "$status" = 1
+    test ! -s reject.txt
+done
 printf 'PASS C++ fixtures %s\n' "${compiler[0]##*/}"

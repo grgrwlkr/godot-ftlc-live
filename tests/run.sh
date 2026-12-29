@@ -42,7 +42,13 @@ run_checked() {
     fi
     grep -E '^PASS|^CHECK|^VISUAL' "$log"
 }
-if [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
+if [[ "${1:-}" == "--motion" ]]; then
+    : "${FTLC_MOTION_CAPTURE:?Set an absolute path for the screenshots}"
+    [[ "$FTLC_MOTION_CAPTURE" == /* ]]
+    mkdir -p "$FTLC_MOTION_CAPTURE"
+    cp "$root/tests/play.gd" .
+    run_checked play "PASS play" --position 14000,14000 --resolution 1024x660 --audio-driver Dummy --script res://play.gd
+elif [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
     : "${FTLC_CAPTURE_DIR:?Set an absolute path for the screenshots}"
     [[ "$FTLC_CAPTURE_DIR" == /* ]]
     mkdir -p "$FTLC_CAPTURE_DIR"
@@ -54,8 +60,10 @@ if [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
 else
     export FTLC_VISUAL=0
     bash "$root/tests/fixtures.sh"
-    cp "$root/tests/unit.gd" "$root/tests/packed.gd" .
+    cp "$root/tests/unit.gd" "$root/tests/packed.gd" "$root/tests/runtime.gd" "$root/tests/play.gd" .
     run_checked unit "PASS unit" --headless --script res://unit.gd
     run_checked packed "PASS packed" --headless --script res://packed.gd
+    run_checked runtime "PASS runtime" --headless --script res://runtime.gd
+    run_checked play "PASS play" --headless --script res://play.gd
     run_checked editor "PASS editor" --headless --editor --quit-after 14000
 fi

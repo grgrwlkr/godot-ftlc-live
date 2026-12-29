@@ -15,6 +15,8 @@ enum Phase { STOPPED, WATCHING, PENDING, COMPILING, RUNNING }
 signal status_changed(phase: Phase)
 signal completed(frame: Dictionary, elapsed_ms: int, recompiled: bool)
 signal failed(stage: String, detail: String)
+signal built(path: String, args: PackedStringArray)
+signal confirmed
 
 var phase := Phase.STOPPED
 var source := ""
@@ -48,6 +50,9 @@ var _warnings := ""
 var _rerun := false
 var _pending_result: Dictionary = {}
 var _validating := false
+var _build_only := false
+var _confirm_requested := false
+var _confirming := false
 
 
 static func find_compiler() -> String:
@@ -67,8 +72,9 @@ static func find_compiler() -> String:
 	return ""
 
 
-func start(file: String, tool: String) -> void:
+func start(file: String, tool: String, build_only := false) -> void:
 	stop()
+	_build_only = build_only
 	if not file.is_absolute_path() or not FileAccess.file_exists(file):
 		failed.emit("Source", "Choose an existing .cpp file.")
 		return
@@ -95,6 +101,8 @@ func start(file: String, tool: String) -> void:
 
 
 func stop() -> void:
+	_confirming = false
+	_confirm_requested = false
 	_child.cancel()
 	_programs.clear()
 	_watcher.reset("")
@@ -119,6 +127,13 @@ func rebuild() -> void:
 		_queue(0, true)
 
 
+# After the game's probe, validate the source once more before switching.
+func confirm_build() -> void:
+	if _build_only and phase == Phase.WATCHING and _compiled:
+		_confirm_requested = true
+		_next_poll = 0
+
+
 func set_parameters(values: Dictionary) -> void:
 	_settings = values.duplicate()
 	if phase == Phase.STOPPED or not _compiled:
@@ -139,6 +154,10 @@ func tick() -> void:
 	if _watcher.sample_ready():
 		if _watcher.collect():
 			_queue(DEBOUNCE_MS, true)
+		elif _confirming:
+			_confirming = false
+			confirmed.emit()
+			return
 		elif _validating:
 			_validating = false
 			var finished := _pending_result
@@ -159,6 +178,8 @@ func tick() -> void:
 			_pending_result = _child.poll()
 	if not _watcher.sampling() and (now >= _next_poll or not _pending_result.is_empty()):
 		_next_poll = now + _watcher.interval_ms()
+		_confirming = _confirm_requested
+		_confirm_requested = false
 		_validating = not _pending_result.is_empty()
 		if _validating and phase == Phase.COMPILING and _pending_result.has("code"):
 			_watcher.start_sample(source, _deps if _pending_result.code == 0 else "")
@@ -167,6 +188,8 @@ func tick() -> void:
 
 
 func _queue(delay: int, compile_again: bool) -> void:
+	_confirming = false
+	_confirm_requested = false
 	if compile_again or not _child.reusable():
 		_child.cancel()
 	_pending_result = {}
@@ -182,19 +205,26 @@ func _queue(delay: int, compile_again: bool) -> void:
 	_set_phase(Phase.PENDING)
 
 
-func _compile() -> void:
-	if not FileAccess.file_exists(source):
-		_fail("Source", "File missing. Restore it to resume.")
-		return
-	for path in [_staging, _deps]:
+# Large projects can live on slow storage. The worker checks paths and
+# retires the old dependency file before spawning the compiler.
+static func _prepare_files(file: String, staging: String, deps: String) -> Dictionary:
+	if not FileAccess.file_exists(file):
+		return {"stage": "Source", "error": "File missing. Restore it to resume."}
+	for path in [staging, deps]:
 		if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
-			_fail("Cache", "Cannot replace a previous build.")
-			return
-	var args := PackedStringArray(["--cache=off", "--color=never", "-O0", "-DFTLC_LIVE_BINARY=1", "-DFTLC_LIVE_VALUES=1",
-		"-I", ProjectSettings.globalize_path(INCLUDE_DIR),
+			return {"stage": "Cache", "error": "Cannot replace a previous build."}
+	return {}
+
+
+func _compile() -> void:
+	var args := PackedStringArray(["--cache=off", "--color=never", "-O0"])
+	args.append("-DFTLC_LIVE_STEPS=1" if _build_only else "-DFTLC_LIVE_BINARY=1")
+	args.append("-DFTLC_LIVE_VALUES=1")
+	args.append_array(["-I", ProjectSettings.globalize_path(INCLUDE_DIR),
 		"-MMD", "-MT", "live", "-MF", _deps, source, "-o", _staging])
 	compile_count += 1
-	if not _child.start(compiler, args, compile_timeout_ms, false, _programs.accept.bind(_staging, compile_count)):
+	if not _child.start(compiler, args, compile_timeout_ms, false,
+			_programs.accept.bind(_staging, compile_count), _prepare_files.bind(source, _staging, _deps)):
 		_fail("Compile", "Cannot launch FTLC. Check the compiler path and permissions.")
 		return
 	_set_phase(Phase.COMPILING)
@@ -250,6 +280,10 @@ func _on_response(result: Dictionary) -> void:
 		if reused_program:
 			reuse_count += 1
 		_compiled = true
+		if _build_only:
+			_set_phase(Phase.WATCHING)
+			built.emit(_binary, _source_args)
+			return
 		_run()
 		return
 	var frame: Dictionary = result.frame

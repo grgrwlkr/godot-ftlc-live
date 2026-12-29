@@ -1,5 +1,7 @@
 # C++ preview API
 
+This page covers the editor tab. For a running scene use [native game steps](runtime.md).
+
 A preview is a standalone C++ program. Use [hello.cpp](../addons/ftlc_live/examples/hello.cpp) as a starting point. The editor supplies the directory containing [ftlc_live.hpp](../addons/ftlc_live/include/ftlc_live.hpp) on the include path. No linking or initialization of Godot in the child process is required.
 
 ## Geometry
@@ -95,4 +97,4 @@ One instance is one call to `box`, `sphere`, `cylinder`, `line` or `triangle`. T
 - Older `@ftlc 1` streams remain supported with their original limit of 4,096 shapes. To request this format explicitly, put `#define FTLC_LIVE_TEXT` before including the header. Text frames end with `@end N`. In either version lines beginning with `@` inside a frame are reserved. Keep text free of NUL bytes.
 - A build has 15 s and a run or parameter request has 5 s. Idle time between callbacks is unlimited. Combined text output and stderr are capped at 2 MiB per build or response, separate from the binary budget. The panel shows up to 32,768 characters per stream, with shorter failure diagnostics.
 - The dependency list is limited to 512 files and 16 MiB. A failed first compile might not provide dependency data. The fallback follows simple relative quoted includes. Use **Rebuild** after fixing a missing dependency not reported by the compiler, such as a macro-generated include.
-- The binaries and dependency files go under the Godot cache directory and are removed on normal shutdown. **Stop** terminates the current direct child. Programs that spawn other processes, perform file operations or access a network retain the usual permissions of the current user. Do not run untrusted programs. This plugin is an editor tool and is not required by an exported game.
+- The binaries and dependency files go under the Godot cache directory and are removed on normal shutdown. **Stop** terminates the current direct child. Programs that spawn other processes, perform file operations or access a network retain the usual permissions of the current user. Do not run untrusted programs. Projects that use only the preview tab need no FTLC Live code in their exported game.

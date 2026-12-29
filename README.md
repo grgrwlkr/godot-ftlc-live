@@ -4,7 +4,9 @@
 
 Save a C++ file and see its output in the **FTLC Live** tab in Godot 4.8. Inspect geometry with an orbit camera, change parameters without recompiling, or use ordinary stdout for a text-only program. A failed build leaves the last working model on screen.
 
-**Version 0.3** reuses identical native builds. Use `FTLC_LIVE(frame, Height, 4.6)` for a number you edit frequently in C++. The compiler checks the source on every save. The editor passes the new value to a fresh process and can reuse the executable when every byte matches. A change to the calculation still produces a new program.
+**Version 0.4** adds [live C++ steps in a running game](docs/runtime.md). Press **F5** in the demo and click **Start motion.cpp**. In [motion.cpp](addons/ftlc_live/examples/motion.cpp) change `Speed, 2.0` to `Speed, -3.0` and save. The marker reverses from its current position. Break the expression and the previous build keeps moving. The game owns the state and sends it with each step.
+
+The editor tab reuses identical native builds. Use `FTLC_LIVE(frame, Height, 4.6)` for a number you edit frequently in C++. The compiler checks the source on every save. The editor passes the new value to a fresh process and can reuse the executable when every byte matches. A change to the calculation still produces a new program.
 
 | Original C++ | After changing two constants and saving |
 |:---:|:---:|
@@ -50,9 +52,9 @@ The [source values guide](docs/api.md#editable-source-values) covers number form
 
 ## Scope
 
-FTLC builds a single translation unit and its headers as a standalone program. The plugin watches dependencies reported by `-MMD`. On failed builds it also follows relative quoted includes. Ordinary programs run in a fresh process and must exit successfully. The [optional `ftlc::serve` callback](docs/api.md#reusing-a-process) keeps the process alive for slider changes. Each response must pass validation. A source edit stops the old process and starts a new build.
+FTLC builds a single translation unit and its headers as a standalone program. The plugin watches dependencies reported by `-MMD`. For geometry previews, the following rules apply. On failed builds it also follows relative quoted includes. Ordinary programs run in a fresh process and must exit successfully. The [optional `ftlc::serve` callback](docs/api.md#reusing-a-process) keeps the process alive for slider changes. Each response must pass validation. A source edit stops the old process and starts a new build.
 
-The [macOS target in FTLC 0.5.5](https://github.com/rysana-os/ftlc/blob/0.5.5/docs/targets/a64-macos.md) cannot emit the dynamic libraries used by [GDExtension](https://docs.godotengine.org/en/4.8/tutorials/scripting/cpp/gdextension_cpp_example.html). Arbitrary engine classes, existing GDExtension binaries and the state of a running game are outside this workflow.
+The [macOS target in FTLC 0.5.5](https://github.com/rysana-os/ftlc/blob/0.5.5/docs/targets/a64-macos.md) cannot emit the dynamic libraries used by [GDExtension](https://docs.godotengine.org/en/4.8/tutorials/scripting/cpp/gdextension_cpp_example.html). The [runtime adapter](addons/ftlc_live/runtime.gd) reloads an explicitly selected stateless calculation. Godot keeps the state. Existing engine classes, GDExtension binaries and private C++ memory cannot be hot-swapped. Exported games can use a prebuilt native worker without installing FTLC.
 
 See [the API and limits](docs/api.md), [verification instructions](docs/testing.md) and [design decisions](DECISIONS.md).
 
