@@ -58,6 +58,9 @@ elif [[ "${1:-}" == "--visual" || "$driver" == benchmark ]]; then
     if [[ "$mode" == startup ]]; then export FTLC_BENCH_STARTUP=1; else export FTLC_BENCH_STARTUP=0; fi
     run_checked "$mode" "PASS $mode" --editor --single-window --resolution "${FTLC_WINDOW:-2160x1250}" --position 14000,14000 --audio-driver Dummy --quit-after 195000
 else
+    # A previously exported --motion destination must not make a headless
+    # test wait for a frame_post_draw signal that will never arrive.
+    unset FTLC_MOTION_CAPTURE
     export FTLC_VISUAL=0
     bash "$root/tests/fixtures.sh"
     cp "$root/tests/unit.gd" "$root/tests/packed.gd" "$root/tests/runtime.gd" "$root/tests/transport.gd" "$root/tests/play.gd" .
